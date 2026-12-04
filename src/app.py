@@ -114,9 +114,9 @@ COLOR_MAP = {
     "dialogsUnreadBgMutedOver": ("primaryDim", "primary"),
     "dialogsUnreadFgOver": ("onPrimary", "onSurface"),
 
-    "dialogsUnreadBgActive": ("primary", "surfaceTint"),
-    "dialogsUnreadBgMutedActive": ("primary", "surfaceTint"),
-    "dialogsUnreadFgActive": ("onPrimary", "onSurface"),
+    "dialogsUnreadBgActive": ("onPrimaryContainer", "onSurface"),
+    "dialogsUnreadBgMutedActive": ("onPrimaryContainer", "onSurface"),
+    "dialogsUnreadFgActive": ("primaryContainer", "surfaceContainerHigh"),
 
     "notificationBg": ("surfaceContainerHigh", "surface"),
     "notificationsBoxMonitorFg": ("onSurface", "text"),
