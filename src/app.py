@@ -10,6 +10,7 @@ import logging
 import os
 from pathlib import Path
 import signal
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -30,6 +31,16 @@ SCHEME_FILE = STATE_DIR / "caelestia/scheme.json"
 DEFAULT_OUTPUT = DATA_DIR / "caelestia-telegram-theme/current.tdesktop-theme"
 LOG_FILE = APP_STATE / "manager.log"
 LOCK_FILE = APP_STATE / "trigger.lock"
+
+
+def find_telegram_binary() -> str:
+    """Find a common Telegram Desktop executable, with the original path as fallback."""
+    for command in ("Telegram", "telegram-desktop", "telegram-desktop-bin", "telegram"):
+        candidate = shutil.which(command)
+        if candidate:
+            return candidate
+    return "/usr/bin/Telegram"
+
 
 # Retains the user's existing colour design while sourcing every value from
 # Caelestia's Material 3 scheme. Fallbacks are only used if a role is absent.
@@ -489,7 +500,7 @@ def load_config() -> dict:
     defaults = {
         "scheme_file": str(SCHEME_FILE),
         "output_file": str(DEFAULT_OUTPUT),
-        "telegram_binary": "/usr/bin/Telegram",
+        "telegram_binary": find_telegram_binary(),
         "restart_timeout_seconds": 20,
         "background": {
             "enabled": True,
@@ -731,7 +742,8 @@ def generate(mode: str = "full") -> Path:
         return rebuild_background()
 
 
-    scheme = json.loads(scheme_path.read_text(encoding="utf-8"))
+    scheme_data = scheme_path.read_bytes()
+    scheme = json.loads(scheme_data)
     if not isinstance(scheme, dict):
         raise ValueError("scheme.json root must be a JSON object")
 
@@ -803,10 +815,10 @@ def generate(mode: str = "full") -> Path:
     )
     print(output_path)
 
-    # Persist the current scheme.json MD5 so trigger() can detect future changes.
-    md5 = _scheme_md5()
-    if md5:
-        _save_scheme_md5(md5)
+    # Persist the checksum of the exact scheme data used for this generation.
+    # If scheme.json changes while generation is running, the next trigger
+    # will detect the newer contents and perform another full rebuild.
+    _save_scheme_md5(hashlib.md5(scheme_data).hexdigest())
 
     return output_path
 
@@ -1095,10 +1107,10 @@ def restart_telegram() -> bool:
 
 
 def _scheme_md5() -> str | None:
-    """Return the MD5 hex-digest of scheme.json, or None if missing."""
+    """Return the configured Caelestia scheme checksum, or None if missing."""
+    scheme_path = Path(load_config()["scheme_file"]).expanduser()
     try:
-        data = (DATA_DIR / "theme" / "current" / "scheme.json").read_bytes()
-        return hashlib.md5(data).hexdigest()
+        return hashlib.md5(scheme_path.read_bytes()).hexdigest()
     except FileNotFoundError:
         return None
 
