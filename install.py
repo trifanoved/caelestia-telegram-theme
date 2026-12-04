@@ -129,7 +129,7 @@ def install_unit() -> None:
         "\n"
         "[Service]\n"
         "Type=oneshot\n"
-        "ExecStart=%h/.local/bin/caelestia-telegram-theme generate\n"
+        f'ExecStart=/bin/bash -c \'exec /usr/bin/python3 "{APP_DIR / "app.py"}" generate --mode "${{CAELESTIA_MODE:-full}}"\'\n'
         "TimeoutStartSec=60\n"
         "Environment=PYTHONUNBUFFERED=1\n"
         "\n"

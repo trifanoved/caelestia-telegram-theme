@@ -16,6 +16,7 @@ import tempfile
 import time
 import zipfile
 import io
+import hashlib
 
 
 HOME = Path.home()
@@ -509,10 +510,21 @@ def make_colors(scheme: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def generate() -> Path:
+def generate(mode: str = "full") -> Path:
+    """Generate the Caelestia Telegram theme archive.
+
+    Args:
+        mode: ``"full"`` regenerates colors + wallpaper;
+              ``"bg-only"`` re-uses existing colors and only refreshes the
+              wallpaper inside the current archive.
+    """
     config = load_config()
     scheme_path = Path(config["scheme_file"]).expanduser()
     output_path = Path(config["output_file"]).expanduser()
+
+    if mode == "bg-only":
+        return rebuild_background()
+
 
     scheme = json.loads(scheme_path.read_text(encoding="utf-8"))
     if not isinstance(scheme, dict):
@@ -585,6 +597,12 @@ def generate() -> Path:
         scheme.get("mode"), scheme.get("variant"), wallpaper,
     )
     print(output_path)
+
+    # Persist the current scheme.json MD5 so trigger() can detect future changes.
+    md5 = _scheme_md5()
+    if md5:
+        _save_scheme_md5(md5)
+
     return output_path
 
 
@@ -871,6 +889,29 @@ def restart_telegram() -> bool:
     return True
 
 
+def _scheme_md5() -> str | None:
+    """Return the MD5 hex-digest of scheme.json, or None if missing."""
+    try:
+        data = (DATA_DIR / "theme" / "current" / "scheme.json").read_bytes()
+        return hashlib.md5(data).hexdigest()
+    except FileNotFoundError:
+        return None
+
+
+def _stored_scheme_md5() -> str | None:
+    """Read the last known scheme MD5 from app_state, or None."""
+    try:
+        return (APP_STATE / "scheme.md5").read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        return None
+
+
+def _save_scheme_md5(md5: str) -> None:
+    """Persist the scheme.json MD5 after a full generate."""
+    APP_STATE.mkdir(parents=True, exist_ok=True)
+    (APP_STATE / "scheme.md5").write_text(md5, encoding="utf-8")
+
+
 def trigger() -> None:
     # Import the compositor/session environment into the user systemd manager,
     # because services do not automatically inherit the hook's environment.
@@ -904,6 +945,24 @@ def trigger() -> None:
         lock.write(str(now))
         lock.flush()
 
+    # Auto-detect whether colors changed by comparing scheme.json MD5
+    # against the last stored snapshot.
+    current_md5 = _scheme_md5()
+    stored_md5 = _stored_scheme_md5()
+
+    if current_md5 is None:
+        mode = "full"
+    elif current_md5 != stored_md5:
+        mode = "full"
+    else:
+        mode = "bg-only"
+
+    logging.info("trigger mode=%s (scheme_md5=%s)", mode, current_md5)
+
+    subprocess.run(
+        ["systemctl", "--user", "set-environment", f"CAELESTIA_MODE={mode}"],
+        check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
     subprocess.run(
         ["systemctl", "--user", "start", "--no-block",
          "caelestia-telegram-theme.service"],
@@ -1004,6 +1063,14 @@ def configure() -> None:
 
     print(f"\nConfiguration saved to: {CONFIG_FILE}")
 
+
+    # Rebuild theme with new configuration.
+    print("\nRebuilding theme...")
+    try:
+        trigger()
+        print("Theme updated successfully.")
+    except Exception as e:
+        print(f"\nWarning: Failed to update theme automatically. Run 'caelestia-telegram-theme trigger' manually.")
     if background["enabled"]:
         try:
             import PIL  # noqa: F401
@@ -1020,13 +1087,20 @@ def main() -> int:
     "action",
     choices=("generate", "update", "trigger", "status", "configure"),
     )
+    parser.add_argument(
+        "--mode",
+        choices=("full", "bg-only"),
+        default="full",
+        help="Generation mode: 'full' regenerates colors + wallpaper; "
+             "'bg-only' only refreshes the wallpaper inside the current archive (default: full)",
+    )
     args = parser.parse_args()
     setup_logging()
     try:
         if args.action == "generate":
-            generate()
+            generate(mode=args.mode)
         elif args.action == "update":
-            generate()
+            generate(mode=args.mode)
             restart_telegram()
         elif args.action == "trigger":
             trigger()

@@ -137,24 +137,44 @@ The service:
 1. reads `~/.local/state/caelestia/scheme.json`;
 2. gets the wallpaper from `caelestia shell wallpaper get`, falling back to
    `WALLPAPER_PATH` or legacy state files;
-3. processes the wallpaper if `background.enabled=true`;
-4. builds and validates the archive;
-5. atomically replaces the generated `.tdesktop-theme` archive.
+3. **auto-detects** whether colours changed by comparing the current scheme.json
+   MD5 checksum against a stored value (`~/.local/state/caelestia-telegram-theme/scheme.md5`):
+   - if the checksum **differs**, runs a **full** rebuild (colours + wallpaper);
+   - if the checksum is **unchanged**, runs a **bg-only** update (wallpaper only),
+     which skips colour generation and completes faster;
+4. processes the wallpaper if `background.enabled=true`;
+5. builds and validates the archive;
+6. atomically replaces the generated `.tdesktop-theme` archive.
 
 Telegram Desktop automatically reloads the imported theme when that file is
 replaced, so palette and wallpaper changes apply without restarting Telegram.
 If Telegram is not running, the theme is still generated and will be available
 when Telegram is opened.
 
+> **Note:** The systemd unit passes `${CAELESTIA_MODE:-full}` to the generator.
+> `trigger()` sets this environment variable dynamically based on the MD5 check,
+> so manual intervention is rarely needed. You can override it manually with
+> `systemctl --user set-environment CAELESTIA_MODE=bg-only` before triggering.
+
 ## Commands
 
 ```bash
 caelestia-telegram-theme generate   # Build/replace theme; Telegram hot-reloads it
+caelestia-telegram-theme generate --mode bg-only  # Only refresh wallpaper (keep existing colors)
 caelestia-telegram-theme update     # Build theme and explicitly restart Telegram if running
 caelestia-telegram-theme trigger    # Trigger the user systemd service
 caelestia-telegram-theme status     # Show output path and process status
 caelestia-telegram-theme configure  # Interactively edit config.json
 ```
+
+### Generation modes
+
+`generate` accepts `--mode full|bg-only`:
+
+- **`full`** (default) — regenerates the color palette from Caelestia's scheme *and* processes the wallpaper. Use this when colours or the background have changed.
+- **`bg-only`** — skips colour generation entirely; only re-processes and bundles the current wallpaper into the existing archive. Significantly faster because it avoids Material 3 palette computation.
+
+Example: after changing `background.blur_radius` or `brightness` in config but keeping the same Caelestia palette, run `generate --mode bg-only`.
 
 If `~/.local/bin` is not in `PATH`, use the full path.
 
