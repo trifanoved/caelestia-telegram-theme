@@ -588,6 +588,72 @@ def generate() -> Path:
     return output_path
 
 
+def rebuild_background() -> Path:
+    """Regenerate only the wallpaper inside the existing theme archive,
+    keeping color definitions untouched.
+
+    Uses the current Caelestia wallpaper and background settings from config
+    (blur_radius, brightness).  The output ZIP is replaced atomically."""
+    config = load_config()
+    output_path = Path(config["output_file"]).expanduser()
+
+    if not output_path.exists():
+        raise FileNotFoundError(
+            f"Theme archive not found: {output_path}. "
+            "Run `generate` or `update` first."
+        )
+
+    wallpaper = get_wallpaper()
+    background_settings = config.get("background", {})
+    archive_filename, processed_data = process_wallpaper(
+        wallpaper, background_settings
+    )
+
+    # Build a new ZIP with the updated wallpaper.
+    fd, temp_name = tempfile.mkstemp(
+        prefix=output_path.name + ".", suffix=".tmp", dir=output_path.parent
+    )
+    os.close(fd)
+    temp_path = Path(temp_name)
+    try:
+        with zipfile.ZipFile(output_path, "r") as zin:
+            with zipfile.ZipFile(
+                temp_path, "w", compression=zipfile.ZIP_DEFLATED
+            ) as zout:
+                # Copy everything except the old wallpaper.
+                for item in zin.infolist():
+                    if item.filename != archive_filename:
+                        zout.writestr(item, zin.read(item.filename))
+
+                # Write the new wallpaper (if processing is enabled).
+                if processed_data is not None:
+                    zout.writestr(archive_filename, processed_data)
+                elif archive_filename in {
+                    info.filename for info in zin.infolist()
+                }:
+                    # Wallpaper was previously present but is now disabled —
+                    # simply don't copy it into the new archive.
+                    pass
+
+        # Validate before replacing.
+        with zipfile.ZipFile(temp_path, "r") as archive:
+            bad = archive.testzip()
+            if bad:
+                raise RuntimeError(f"Rebuilt archive failed validation: {bad}")
+
+        os.replace(temp_path, output_path)
+
+    finally:
+        try:
+            temp_path.unlink()
+        except FileNotFoundError:
+            pass
+
+    logging.info("Rebuilt background in %s", output_path)
+    print(output_path)
+    return output_path
+
+
 def telegram_pids() -> list[int]:
     pids = []
     proc = Path("/proc")
