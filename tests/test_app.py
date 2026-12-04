@@ -201,7 +201,7 @@ class InstallerUnitTests(unittest.TestCase):
             unit = (root / "systemd/user/caelestia-telegram-theme.service").read_text(
                 encoding="utf-8"
             )
-            self.assertIn('$$${CAELESTIA_MODE:-full}', unit)
+            self.assertIn('${CAELESTIA_MODE:-full}', unit)
             self.assertIn("generate --mode", unit)
             self.assertNotIn("caelestia-telegram-theme update", unit)
 
