@@ -454,7 +454,7 @@ COLOR_MAP = {
     "mediaviewFileBg": ("surfaceContainerHigh", "surfaceContainer"),
     "mediaviewFileNameFg": ("onSurface", "text"),
     "mediaviewFileSizeFg": ("onSurfaceVariant", "subtext1"),
-    "mediaviewFileExtFg": ("onPrimary", "onSurface"),
+    "mediaviewFileExtFg": ("onSurface", "text"),
     "mediaviewMenuBg": ("surfaceContainer", "surface"),
     "mediaviewMenuBgOver": ("surfaceContainerHigh", "surfaceVariant"),
     "mediaviewMenuBgRipple": ("primaryContainer", "surfaceContainerHighest"),
