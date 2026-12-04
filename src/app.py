@@ -37,7 +37,7 @@ COLOR_MAP = {
     "windowBg": ("surfaceContainerLow", "surfaceContainer"),
     "windowFg": ("onSurface", "text"),
     "windowBgOver": ("surfaceContainerHigh", "surfaceVariant"),
-    "windowBgActive": ("primaryContainer", "surfaceContainerHigh"),
+    "windowBgActive": ("primary", "surfaceTint"),
     "windowFgActive": ("onPrimary", "onSurface"),
     "windowActiveTextFg": ("primary", "surfaceTint"),
     "windowSubTextFg": ("onSurface", "text"),
@@ -52,7 +52,7 @@ COLOR_MAP = {
     "dialogsNameFgActive": ("onPrimaryContainer", "onSurface"),
     "dialogsTextFg": ("onSurfaceVariant", "subtext1"),
     "dialogsTextFgActive": ("onPrimaryContainer", "onSurface"),
-    "dialogsTextFgOver": ("onSurfaceVariant", "subtext1"),
+    "dialogsTextFgOver": ("onSurface", "text"),
     "dialogsTextFgService": ("primary", "windowActiveTextFg"),
     "dialogsTextFgServiceOver": ("primary", "windowActiveTextFg"),
     "dialogsTextFgServiceActive": ("onPrimaryContainer", "primary"),
@@ -84,12 +84,10 @@ COLOR_MAP = {
     "historyPeer6NameFg": ("tertiary", "secondary"),
     "historyPeer7NameFg": ("primary", "surfaceTint"),
     "historyPeer8NameFg": ("secondary", "primary"),
-    "historyBg": ("background", "surface"),
     "historyTextInFg": ("onSurface", "text"),
-    "historyTextOutFg": ("onSurface", "text"),
+    "historyTextOutFg": ("onPrimaryContainer", "onSurface"),
     "msgInBg": ("surfaceContainerLow", "surfaceContainer"),
     "msgOutBg": ("primaryContainer", "surfaceContainerHigh"),
-    "msgDateFg": ("onSurfaceVariant", "subtext1"),
     "msgServiceFg": ("onSurfaceVariant", "subtext1"),
     "msgServiceBg": ("surfaceContainer", "surface"),
     "msgOutDateFg": ("onPrimaryContainer", "onSurface"),
@@ -106,7 +104,6 @@ COLOR_MAP = {
     "windowBgRipple": ("primaryContainer", "surfaceContainerHighest"),
 
     # Dialogs: hover and unread counters
-    "dialogsTextFgOver": ("onSurface", "text"),
     "dialogsDateFgOver": ("onSurfaceVariant", "subtext1"),
 
     "dialogsUnreadBg": ("primary", "surfaceTint"),
@@ -148,12 +145,10 @@ COLOR_MAP = {
 
     # Message selection
     "msgInBgSelected": ("secondaryContainer", "surfaceContainerHighest"),
-    "msgOutBgSelected": ("primaryDim", "primaryContainer"),
+    "msgOutBgSelected": ("primaryDim", "primary"),
     "msgSelectOverlay": ("primaryContainer", "secondaryContainer"),
 
     # System messages and unread separator
-    "historySystemBg": ("surfaceContainerHigh", "surfaceVariant"),
-    "historySystemFg": ("onSurface", "text"),
     "historyUnreadBarBg": ("primaryContainer", "surfaceContainerHighest"),
     "historyUnreadBarBorder": ("surface", "background"),
     "historyUnreadBarFg": ("onPrimaryContainer", "onSurface"),
@@ -167,26 +162,26 @@ COLOR_MAP = {
         # Sent message checkmarks
     "dialogsSentIconFg": ("primary", "surfaceTint"),
     "dialogsSentIconFgOver": ("primary", "surfaceTint"),
-    "dialogsSentIconFgActive": ("primary", "surfaceTint"),
+    "dialogsSentIconFgActive": ("onPrimaryContainer", "onPrimary"),
 
     "historyOutIconFg": ("primary", "surfaceTint"),
-    "historyOutIconFgSelected": ("onPrimaryContainer", "primary"),
+    "historyOutIconFgSelected": ("onPrimary", "onSurface"),
 
-    "historySendingOutIconFg": ("secondary", "primary"),
+    "historySendingOutIconFg": ("onPrimaryContainer", "onSurface"),
     "historySendingInIconFg": ("onSurfaceVariant", "subtext1"),
 
         # Reply previews inside message bubbles
     "msgInServiceFg": ("secondary", "primary"),
     "msgInServiceFgSelected": ("onSecondaryContainer", "onSurface"),
 
-    "msgOutServiceFg": ("primary", "surfaceTint"),
-    "msgOutServiceFgSelected": ("onPrimaryContainer", "primary"),
+    "msgOutServiceFg": ("onPrimaryContainer", "onSurface"),
+    "msgOutServiceFgSelected": ("onPrimary", "onSurface"),
 
     "msgInReplyBarColor": ("secondary", "primary"),
     "msgInReplyBarSelColor": ("onSecondaryContainer", "primary"),
 
     "msgOutReplyBarColor": ("primary", "surfaceTint"),
-    "msgOutReplyBarSelColor": ("onPrimaryContainer", "primary"),
+    "msgOutReplyBarSelColor": ("onPrimary", "onSurface"),
 
     "msgImgReplyBarColor": ("primary", "surfaceTint"),
 
@@ -216,7 +211,6 @@ COLOR_MAP = {
     "msgFileInBgOver": ("surfaceContainerHighest", "surfaceContainerHigh"),
     "msgFileInBgSelected": ("primaryContainer", "surfaceContainerHigh"),
     "msgFileOutBg": ("surfaceContainerHigh", "surfaceVariant"),
-    "msgFileOutBgOver": ("surfaceContainerHighest", "surfaceContainerHigh"),
     "msgFileOutBgSelected": ("primaryContainer", "surfaceContainerHigh"),
     "msgFileThumbLinkInFg": ("onPrimary", "onSurface"),
     "msgFileThumbLinkInFgSelected": ("onPrimaryContainer", "onSurface"),
@@ -235,8 +229,8 @@ COLOR_MAP = {
     "mediaviewFileYellowCornerFg": ("tertiary", "secondary"),
     "mediaviewFileGreenCornerFg": ("secondary", "primary"),
     "mediaviewFileBlueCornerFg": ("primary", "surfaceTint"),
-    "overviewCheckBgActive": ("primaryContainer", "surfaceContainerHigh"),
-    "overviewCheckFgActive": ("onPrimaryContainer", "onSurface"),
+    "overviewCheckBgActive": ("primary", "surfaceTint"),
+    "overviewCheckFgActive": ("onPrimary", "onSurface"),
     "boxTextFgGood": ("primary", "surfaceTint"),
     "settingsIconBg1": ("primaryContainer", "surfaceContainerHigh"),
     "settingsIconBg2": ("secondaryContainer", "surfaceContainerHigh"),
@@ -250,7 +244,6 @@ COLOR_MAP = {
 
     # Selection indicators in shared media and file lists
     "overviewCheckBg": ("surfaceContainerHigh", "surfaceContainer"),
-    "overviewCheckFg": ("onPrimary", "onSurface"),
     "overviewPhotoSelectOverlay": ("primaryContainer", "surfaceContainerHigh"),
 
     # Popup menus and separators
@@ -277,6 +270,165 @@ COLOR_MAP = {
     "tooltipFg": ("onSurface", "text"),
     "tooltipBorderFg": ("outlineVariant", "surfaceContainerHighest"),
     "mainMenuBg": ("surfaceContainer", "surface"),
+
+
+    # Window text states and hover contrast
+    "windowFgOver": ("onSurface", "text"),
+    "windowSubTextFgOver": ("onSurface", "text"),
+    "windowBoldFg": ("onSurface", "text"),
+    "windowBoldFgOver": ("onSurface", "text"),
+
+    # Button foreground states
+    "activeButtonFgOver": ("onPrimary", "onSurface"),
+    "activeButtonSecondaryFg": ("onPrimary", "onSurface"),
+    "activeButtonSecondaryFgOver": ("onPrimary", "onSurface"),
+    "lightButtonFgOver": ("onSurface", "text"),
+
+    # Settings boxes and controls
+    "boxTextFgError": ("error", "primary"),
+    "boxSearchBg": ("surfaceContainerHigh", "surfaceContainer"),
+    "boxTitleCloseFg": ("onSurfaceVariant", "subtext1"),
+    "boxTitleCloseFgOver": ("primary", "surfaceTint"),
+    "boxDividerBg": ("surfaceContainerHigh", "surfaceContainer"),
+    "boxDividerFg": ("outlineVariant", "outline"),
+
+    # Dialog list icons, labels, and their hover / active states
+    "dialogsChatIconFg": ("onSurface", "text"),
+    "dialogsDraftFg": ("error", "primary"),
+    "dialogsVerifiedIconBg": ("primary", "surfaceTint"),
+    "dialogsVerifiedIconFg": ("onPrimary", "onSurface"),
+    "dialogsSendingIconFg": ("onSurfaceVariant", "subtext1"),
+    "dialogsArchiveFg": ("onSurfaceVariant", "subtext1"),
+    "dialogsOnlineBadgeFg": ("primary", "surfaceTint"),
+    "dialogsScamFg": ("error", "primary"),
+    "dialogsChatIconFgOver": ("onSurface", "text"),
+    "dialogsDraftFgOver": ("error", "primary"),
+    "dialogsVerifiedIconBgOver": ("primary", "surfaceTint"),
+    "dialogsVerifiedIconFgOver": ("onPrimary", "onSurface"),
+    "dialogsSendingIconFgOver": ("onSurface", "text"),
+    "dialogsArchiveFgOver": ("onSurface", "text"),
+    "dialogsScamFgOver": ("error", "primary"),
+    "dialogsChatIconFgActive": ("onPrimaryContainer", "onSurface"),
+    "dialogsDraftFgActive": ("onPrimaryContainer", "onSurface"),
+    "dialogsVerifiedIconBgActive": ("onPrimaryContainer", "primaryContainer"),
+    "dialogsVerifiedIconFgActive": ("primaryContainer", "onPrimaryContainer"),
+    "dialogsSendingIconFgActive": ("onPrimaryContainer", "onSurface"),
+    "dialogsOnlineBadgeFgActive": ("onPrimaryContainer", "onSurface"),
+    "dialogsScamFgActive": ("onPrimaryContainer", "onSurface"),
+    "dialogsRippleBg": ("primaryContainer", "surfaceContainerHigh"),
+    "dialogsRippleBgActive": ("primary", "surfaceTint"),
+    "dialogsMentionIconFg": ("primary", "surfaceTint"),
+    "dialogsReactionIconFg": ("error", "primary"),
+    "dialogsPollIconFg": ("tertiary", "secondary"),
+
+    # Emoji picker section header
+    "emojiPanHeaderFg": ("onSurfaceVariant", "subtext1"),
+    "emojiPanHeaderBg": ("surfaceContainerHigh", "surfaceContainer"),
+
+    # Selected text, links, and filenames inside message bubbles
+    "historyTextInFgSelected": ("onSecondaryContainer", "onSurface"),
+    "historyTextOutFgSelected": ("onPrimary", "onPrimaryContainer"),
+    "historyLinkInFg": ("primary", "surfaceTint"),
+    "historyLinkInFgSelected": ("onSecondaryContainer", "onSurface"),
+    "historyLinkOutFg": ("primary", "surfaceTint"),
+    "historyLinkOutFgSelected": ("onPrimary", "onPrimaryContainer"),
+    "historyFileNameInFg": ("onSurface", "text"),
+    "historyFileNameInFgSelected": ("onSecondaryContainer", "onSurface"),
+    "historyFileNameOutFg": ("onPrimaryContainer", "onSurface"),
+    "historyFileNameOutFgSelected": ("onPrimary", "onPrimaryContainer"),
+    "historyPeer1NameFgSelected": ("onSecondaryContainer", "onSurface"),
+    "historyPeer2NameFgSelected": ("onSecondaryContainer", "onSurface"),
+    "historyPeer3NameFgSelected": ("onSecondaryContainer", "onSurface"),
+    "historyPeer4NameFgSelected": ("onSecondaryContainer", "onSurface"),
+    "historyPeer5NameFgSelected": ("onSecondaryContainer", "onSurface"),
+    "historyPeer6NameFgSelected": ("onSecondaryContainer", "onSurface"),
+    "historyPeer7NameFgSelected": ("onSecondaryContainer", "onSurface"),
+    "historyPeer8NameFgSelected": ("onSecondaryContainer", "onSurface"),
+
+    # Userpic and call accents
+    "historyPeerUserpicFg": ("onPrimary", "onSurface"),
+    "historyPeer1UserpicBg": ("primary", "surfaceTint"),
+    "historyPeer2UserpicBg": ("secondary", "primary"),
+    "historyPeer3UserpicBg": ("tertiary", "secondary"),
+    "historyPeer4UserpicBg": ("error", "primary"),
+    "historyPeer5UserpicBg": ("primary", "surfaceTint"),
+    "historyPeer6UserpicBg": ("secondary", "primary"),
+    "historyPeer7UserpicBg": ("tertiary", "secondary"),
+    "historyPeer8UserpicBg": ("error", "primary"),
+    "historyPeer1UserpicBg2": ("primaryContainer", "surfaceContainerHigh"),
+    "historyPeer2UserpicBg2": ("secondaryContainer", "surfaceContainerHigh"),
+    "historyPeer3UserpicBg2": ("tertiaryContainer", "surfaceContainerHigh"),
+    "historyPeer4UserpicBg2": ("errorContainer", "surfaceContainerHigh"),
+    "historyPeer5UserpicBg2": ("primaryContainer", "surfaceContainerHigh"),
+    "historyPeer6UserpicBg2": ("secondaryContainer", "surfaceContainerHigh"),
+    "historyPeer7UserpicBg2": ("tertiaryContainer", "surfaceContainerHigh"),
+    "historyPeer8UserpicBg2": ("errorContainer", "surfaceContainerHigh"),
+    "historyPeerSavedMessagesBg": ("primary", "surfaceTint"),
+    "historyPeerSavedMessagesBg2": ("primaryContainer", "surfaceContainerHigh"),
+    "historyPeerArchiveUserpicBg": ("surfaceContainerHigh", "surfaceContainer"),
+    "historyIconFgInverted": ("onPrimary", "onSurface"),
+    "historySendingInvertedIconFg": ("onPrimary", "onSurface"),
+    "historyCallArrowInFg": ("primary", "surfaceTint"),
+    "historyCallArrowInFgSelected": ("onSecondaryContainer", "onSurface"),
+    "historyCallArrowMissedInFg": ("error", "primary"),
+    "historyCallArrowMissedInFgSelected": ("onSecondaryContainer", "onSurface"),
+    "historyCallArrowOutFg": ("primary", "surfaceTint"),
+    "historyCallArrowOutFgSelected": ("onPrimary", "onPrimaryContainer"),
+
+    # History navigation and composer
+    "historyForwardChooseBg": ("surfaceContainerHigh", "surfaceContainer"),
+    "historyForwardChooseFg": ("onSurface", "text"),
+    "historyToDownBg": ("surfaceContainer", "surface"),
+    "historyToDownBgOver": ("surfaceContainerHigh", "surfaceVariant"),
+    "historyToDownBgRipple": ("primaryContainer", "surfaceContainerHighest"),
+    "historyToDownFg": ("onSurfaceVariant", "subtext1"),
+    "historyToDownFgOver": ("primary", "surfaceTint"),
+    "historyComposeAreaFgService": ("onSurfaceVariant", "subtext1"),
+    "historySendIconFg": ("primary", "surfaceTint"),
+    "historySendIconFgOver": ("primary", "surfaceTint"),
+    "historyPinnedBg": ("surfaceContainerHigh", "surfaceContainer"),
+    "historyComposeButtonBg": ("surfaceContainerHigh", "surfaceContainer"),
+    "historyComposeButtonBgOver": ("surfaceContainerHighest", "surfaceContainerHigh"),
+    "historyComposeButtonBgRipple": ("primaryContainer", "surfaceContainerHighest"),
+
+    # Message metadata, selected dates, service panels, and code text
+    "msgStickerOverlay": ("primaryContainer", "surfaceContainerHigh"),
+    "msgInDateFg": ("onSurfaceVariant", "subtext1"),
+    "msgInDateFgSelected": ("onSecondaryContainer", "onSurface"),
+    "msgOutDateFgSelected": ("onPrimary", "onPrimaryContainer"),
+    "msgServiceBgSelected": ("surfaceContainerHigh", "surfaceContainer"),
+    "msgDateImgFg": ("onSurface", "text"),
+    "msgInMonoFg": ("primary", "surfaceTint"),
+    "msgInMonoFgSelected": ("onSecondaryContainer", "onSurface"),
+    "msgOutMonoFg": ("onPrimaryContainer", "onSurface"),
+    "msgOutMonoFgSelected": ("onPrimary", "onPrimaryContainer"),
+
+    # Download progress and thumbnail controls
+    "historyFileInRadialFg": ("onSurfaceVariant", "subtext1"),
+    "historyFileInRadialFgSelected": ("onSecondaryContainer", "onSurface"),
+    "historyFileOutRadialFg": ("onSurfaceVariant", "subtext1"),
+    "historyFileOutRadialFgSelected": ("onPrimary", "onPrimaryContainer"),
+    "historyFileThumbIconFg": ("onSurface", "text"),
+    "historyFileThumbIconFgSelected": ("onPrimaryContainer", "onSurface"),
+    "historyFileThumbRadialFg": ("onSurfaceVariant", "subtext1"),
+    "historyFileThumbRadialFgSelected": ("onPrimaryContainer", "onSurface"),
+    "historyVideoMessageProgressFg": ("primary", "surfaceTint"),
+
+    # Voice message waveforms
+    "msgWaveformInActive": ("primary", "surfaceTint"),
+    "msgWaveformInActiveSelected": ("onSecondaryContainer", "onSurface"),
+    "msgWaveformInInactive": ("outlineVariant", "onSurfaceVariant"),
+    "msgWaveformInInactiveSelected": ("onSecondaryContainer", "onSurface"),
+    "msgWaveformOutActive": ("primary", "surfaceTint"),
+    "msgWaveformOutActiveSelected": ("onPrimary", "onPrimaryContainer"),
+    "msgWaveformOutInactive": ("onPrimaryContainer", "onSurface"),
+    "msgWaveformOutInactiveSelected": ("onPrimary", "onPrimaryContainer"),
+
+    # Side bar and settings icon foregrounds
+    "sideBarBgRipple": ("primaryContainer", "surfaceContainerHigh"),
+    "sideBarBadgeBgActive": ("primary", "surfaceTint"),
+    "sideBarBadgeBgMutedActive": ("secondary", "primary"),
+    "settingsIconFg": ("onSurface", "text"),
 
 }
 
