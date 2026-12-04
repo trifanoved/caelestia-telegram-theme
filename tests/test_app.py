@@ -181,5 +181,30 @@ class TelegramBinaryDiscoveryTests(unittest.TestCase):
             self.assertEqual(app.find_telegram_binary(), "/usr/bin/Telegram")
 
 
+INSTALLER_PATH = Path(__file__).resolve().parents[1] / "install.py"
+INSTALLER_SPEC = importlib.util.spec_from_file_location("caelestia_theme_installer", INSTALLER_PATH)
+assert INSTALLER_SPEC is not None and INSTALLER_SPEC.loader is not None
+installer = importlib.util.module_from_spec(INSTALLER_SPEC)
+INSTALLER_SPEC.loader.exec_module(installer)
+
+
+class InstallerUnitTests(unittest.TestCase):
+    def test_unit_passes_mode_expansion_to_shell(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with (
+                mock.patch.object(installer, "SYSTEMD", root / "systemd/user"),
+                mock.patch.object(installer, "APP_DIR", root / "app"),
+            ):
+                installer.install_unit()
+
+            unit = (root / "systemd/user/caelestia-telegram-theme.service").read_text(
+                encoding="utf-8"
+            )
+            self.assertIn('$$${CAELESTIA_MODE:-full}', unit)
+            self.assertIn("generate --mode", unit)
+            self.assertNotIn("caelestia-telegram-theme update", unit)
+
+
 if __name__ == "__main__":
     unittest.main()
