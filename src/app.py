@@ -73,7 +73,7 @@ COLOR_MAP = {
     "emojiPanCategories": ("surfaceContainerHigh", "surfaceContainer"),
     
     "sideBarBadgeBg": ("primary", "surfaceTint"),
-    "sideBarBadgeBgMuted": ("secondary", "primary"),
+    "sideBarBadgeBgMuted": ("primary", "surfaceTint"),
     "sideBarBadgeFg": ("onPrimary", "onSurface"),
 
     "historyPeer1NameFg": ("primary", "surfaceTint"),
@@ -107,15 +107,15 @@ COLOR_MAP = {
     "dialogsDateFgOver": ("onSurfaceVariant", "subtext1"),
 
     "dialogsUnreadBg": ("primary", "surfaceTint"),
-    "dialogsUnreadBgMuted": ("secondary", "primary"),
+    "dialogsUnreadBgMuted": ("primary", "surfaceTint"),
     "dialogsUnreadFg": ("onPrimary", "onSurface"),
 
     "dialogsUnreadBgOver": ("primaryDim", "primary"),
-    "dialogsUnreadBgMutedOver": ("secondary", "primary"),
+    "dialogsUnreadBgMutedOver": ("primaryDim", "primary"),
     "dialogsUnreadFgOver": ("onPrimary", "onSurface"),
 
     "dialogsUnreadBgActive": ("primary", "surfaceTint"),
-    "dialogsUnreadBgMutedActive": ("secondary", "primary"),
+    "dialogsUnreadBgMutedActive": ("primary", "surfaceTint"),
     "dialogsUnreadFgActive": ("onPrimary", "onSurface"),
 
     "notificationBg": ("surfaceContainerHigh", "surface"),
@@ -213,9 +213,9 @@ COLOR_MAP = {
     "msgFileOutBg": ("surfaceContainerHigh", "surfaceVariant"),
     "msgFileOutBgSelected": ("primaryContainer", "surfaceContainerHigh"),
     "msgFileThumbLinkInFg": ("primary", "surfaceTint"),
-    "msgFileThumbLinkInFgSelected": ("onSecondaryContainer", "onSurface"),
-    "msgFileThumbLinkOutFg": ("onPrimaryContainer", "onSurface"),
-    "msgFileThumbLinkOutFgSelected": ("onPrimary", "onSurface"),
+    "msgFileThumbLinkInFgSelected": ("onPrimaryContainer", "onSurface"),
+    "msgFileThumbLinkOutFg": ("primary", "surfaceTint"),
+    "msgFileThumbLinkOutFgSelected": ("onPrimaryContainer", "onSurface"),
     "msgDateImgBg": ("surfaceContainerHighest", "surfaceContainerHigh"),
     "msgDateImgBgOver": ("surfaceContainerHigh", "surfaceVariant"),
     "msgDateImgBgSelected": ("primaryContainer", "surfaceContainerHigh"),
@@ -349,15 +349,15 @@ COLOR_MAP = {
     "historyPeer8NameFgSelected": ("secondary", "primary"),
 
     # Userpic and call accents
-    "historyPeerUserpicFg": ("onPrimary", "onSurface"),
-    "historyPeer1UserpicBg": ("primary", "surfaceTint"),
-    "historyPeer2UserpicBg": ("secondary", "primary"),
-    "historyPeer3UserpicBg": ("tertiary", "secondary"),
-    "historyPeer4UserpicBg": ("error", "primary"),
-    "historyPeer5UserpicBg": ("primary", "surfaceTint"),
-    "historyPeer6UserpicBg": ("secondary", "primary"),
-    "historyPeer7UserpicBg": ("tertiary", "secondary"),
-    "historyPeer8UserpicBg": ("error", "primary"),
+    "historyPeerUserpicFg": ("onSurface", "text"),
+    "historyPeer1UserpicBg": ("primaryContainer", "surfaceContainerHigh"),
+    "historyPeer2UserpicBg": ("secondaryContainer", "surfaceContainerHigh"),
+    "historyPeer3UserpicBg": ("tertiaryContainer", "surfaceContainerHigh"),
+    "historyPeer4UserpicBg": ("errorContainer", "surfaceContainerHigh"),
+    "historyPeer5UserpicBg": ("primaryContainer", "surfaceContainerHigh"),
+    "historyPeer6UserpicBg": ("secondaryContainer", "surfaceContainerHigh"),
+    "historyPeer7UserpicBg": ("tertiaryContainer", "surfaceContainerHigh"),
+    "historyPeer8UserpicBg": ("errorContainer", "surfaceContainerHigh"),
     "historyPeer1UserpicBg2": ("primaryContainer", "surfaceContainerHigh"),
     "historyPeer2UserpicBg2": ("secondaryContainer", "surfaceContainerHigh"),
     "historyPeer3UserpicBg2": ("tertiaryContainer", "surfaceContainerHigh"),
@@ -430,8 +430,58 @@ COLOR_MAP = {
     # Side bar and settings icon foregrounds
     "sideBarBgRipple": ("primaryContainer", "surfaceContainerHigh"),
     "sideBarBadgeBgActive": ("primary", "surfaceTint"),
-    "sideBarBadgeBgMutedActive": ("secondary", "primary"),
+    "sideBarBadgeBgMutedActive": ("primary", "surfaceTint"),
     "settingsIconFg": ("onSurface", "text"),
+
+    # Verified profile badge
+    "profileVerifiedCheckBg": ("primary", "surfaceTint"),
+    "profileVerifiedCheckFg": ("onPrimary", "onSurface"),
+
+    # Audio player and media status text
+    "mediaInFg": ("onSurfaceVariant", "subtext1"),
+    "mediaInFgSelected": ("onSecondaryContainer", "onSurface"),
+    "mediaOutFg": ("onPrimaryContainer", "onSurface"),
+    "mediaOutFgSelected": ("onPrimary", "onSurface"),
+    "mediaPlayerBg": ("surfaceContainer", "surface"),
+    "mediaPlayerActiveFg": ("primary", "surfaceTint"),
+    "mediaPlayerInactiveFg": ("outlineVariant", "onSurfaceVariant"),
+    "mediaPlayerDisabledFg": ("onSurfaceVariant", "subtext1"),
+
+    # Bot keyboard controls
+    "msgBotKbIconFg": ("onSurfaceVariant", "subtext1"),
+
+    # Media Viewer surfaces and controls
+    "mediaviewFileBg": ("surfaceContainerHigh", "surfaceContainer"),
+    "mediaviewFileNameFg": ("onSurface", "text"),
+    "mediaviewFileSizeFg": ("onSurfaceVariant", "subtext1"),
+    "mediaviewFileExtFg": ("onPrimary", "onSurface"),
+    "mediaviewMenuBg": ("surfaceContainer", "surface"),
+    "mediaviewMenuBgOver": ("surfaceContainerHigh", "surfaceVariant"),
+    "mediaviewMenuBgRipple": ("primaryContainer", "surfaceContainerHighest"),
+    "mediaviewMenuFg": ("onSurface", "text"),
+    "mediaviewBg": ("surfaceDim", "surface"),
+    "mediaviewVideoBg": ("surfaceDim", "surface"),
+    "mediaviewControlBg": ("surfaceContainerHigh", "surfaceContainer"),
+    "mediaviewControlFg": ("onSurface", "text"),
+    "mediaviewCaptionBg": ("surfaceContainer", "surface"),
+    "mediaviewCaptionFg": ("onSurface", "text"),
+    "mediaviewTextLinkFg": ("primary", "surfaceTint"),
+    "mediaviewSaveMsgBg": ("primary", "surfaceTint"),
+    "mediaviewSaveMsgFg": ("onPrimary", "onSurface"),
+    "mediaviewPlaybackActive": ("primary", "surfaceTint"),
+    "mediaviewPlaybackInactive": ("surfaceContainerHighest", "surfaceContainerHigh"),
+    "mediaviewPlaybackActiveOver": ("primaryDim", "primary"),
+    "mediaviewPlaybackInactiveOver": ("surfaceContainerHigh", "surfaceVariant"),
+    "mediaviewPlaybackProgressFg": ("primary", "surfaceTint"),
+    "mediaviewPlaybackIconFg": ("onSurface", "text"),
+    "mediaviewPlaybackIconFgOver": ("onSurface", "text"),
+    "mediaviewPlaybackIconRipple": ("primaryContainer", "surfaceContainerHigh"),
+    "mediaviewPipControlsFg": ("onSurface", "text"),
+    "mediaviewPipControlsFgOver": ("onSurface", "text"),
+    "mediaviewPipPlaybackActive": ("primary", "surfaceTint"),
+    "mediaviewPipPlaybackInactive": ("surfaceContainerHighest", "surfaceContainerHigh"),
+    "mediaviewTransparentBg": ("surfaceContainerHigh", "surfaceContainer"),
+    "mediaviewTransparentFg": ("onSurfaceVariant", "subtext1"),
 
 }
 
