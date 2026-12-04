@@ -66,7 +66,7 @@ COLOR_MAP = {
     "sideBarTextFg": ("onSurface", "text"),
     "sideBarTextFgActive": ("onPrimaryContainer", "onSurface"),
     "sideBarIconFg": ("onSurfaceVariant", "subtext1"),
-    "sideBarIconFgActive": ("primary", "surfaceTint"),
+    "sideBarIconFgActive": ("onPrimaryContainer", "onSurface"),
 
     # Telegram emoji picker surfaces
     "emojiPanBg": ("surfaceContainer", "surfaceContainerLow"),
@@ -104,7 +104,7 @@ COLOR_MAP = {
     "windowBgRipple": ("primaryContainer", "surfaceContainerHighest"),
 
     # Dialogs: hover and unread counters
-    "dialogsDateFgOver": ("onSurfaceVariant", "subtext1"),
+    "dialogsDateFgOver": ("onSurface", "text"),
 
     "dialogsUnreadBg": ("primary", "surfaceTint"),
     "dialogsUnreadBgMuted": ("primary", "surfaceTint"),
@@ -261,7 +261,7 @@ COLOR_MAP = {
     "contactsBgOver": ("surfaceContainerHigh", "surfaceVariant"),
     "contactsNameFg": ("onSurface", "text"),
     "contactsStatusFg": ("onSurfaceVariant", "subtext1"),
-    "contactsStatusFgOver": ("onSurfaceVariant", "subtext1"),
+    "contactsStatusFgOver": ("onSurface", "text"),
     "contactsStatusFgOnline": ("primary", "surfaceTint"),
     "membersAboutLimitFg": ("onSurfaceVariant", "subtext1"),
     "checkboxFg": ("outline", "outlineVariant"),
@@ -359,12 +359,12 @@ COLOR_MAP = {
     "historyPeer7UserpicBg": ("success", "secondary"),
     "historyPeer8UserpicBg": ("tertiaryDim", "tertiary"),
     "historyPeer1UserpicBg2": ("primaryDim", "primary"),
-    "historyPeer2UserpicBg2": ("onSuccessContainer", "onSuccess"),
+    "historyPeer2UserpicBg2": ("secondary", "primary"),
     "historyPeer3UserpicBg2": ("tertiaryDim", "tertiary"),
-    "historyPeer4UserpicBg2": ("onErrorContainer", "onError"),
+    "historyPeer4UserpicBg2": ("tertiary", "primary"),
     "historyPeer5UserpicBg2": ("secondaryDim", "secondary"),
     "historyPeer6UserpicBg2": ("primary", "primaryDim"),
-    "historyPeer7UserpicBg2": ("onSuccessContainer", "onSuccess"),
+    "historyPeer7UserpicBg2": ("primary", "primaryDim"),
     "historyPeer8UserpicBg2": ("tertiary", "tertiaryDim"),
     "historyPeerSavedMessagesBg": ("primary", "surfaceTint"),
     "historyPeerSavedMessagesBg2": ("primaryDim", "primary"),
@@ -455,7 +455,6 @@ COLOR_MAP = {
     "mediaviewFileNameFg": ("onSurface", "text"),
     "mediaviewFileSizeFg": ("onSurfaceVariant", "subtext1"),
     "mediaviewFileExtFg": ("onPrimary", "onSurface"),
-    "overviewFileExtFg": ("onPrimary", "onSurface"),
     "mediaviewMenuBg": ("surfaceContainer", "surface"),
     "mediaviewMenuBgOver": ("surfaceContainerHigh", "surfaceVariant"),
     "mediaviewMenuBgRipple": ("primaryContainer", "surfaceContainerHighest"),
