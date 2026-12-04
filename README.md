@@ -12,6 +12,7 @@ Telegram in sync as the palette or wallpaper changes.
 ## Preview
 ![Screenshot 1: example with my wallpapers](images/screen1.png)
 ![Screenshot 2: example with my wallpapers](images/screen2.png)
+![Screenshot 3: example with my wallpapers](images/screen3.png)
 
 ## Features
 
