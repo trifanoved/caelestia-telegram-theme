@@ -1,0 +1,210 @@
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from unittest import mock
+
+
+APP_PATH = Path(__file__).resolve().parents[1] / "src" / "app.py"
+SPEC = importlib.util.spec_from_file_location("caelestia_telegram_theme_app", APP_PATH)
+assert SPEC is not None and SPEC.loader is not None
+app = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(app)
+
+
+def complete_scheme() -> dict:
+    roles = {
+        role
+        for role_pair in app.COLOR_MAP.values()
+        for role in role_pair
+    }
+    return {
+        "name": "test",
+        "flavour": "default",
+        "mode": "dark",
+        "variant": "tonalspot",
+        "colours": {role: "#123456" for role in roles},
+    }
+
+
+class ColorMapTests(unittest.TestCase):
+    def test_color_map_has_no_duplicate_keys(self) -> None:
+        # Python dicts discard duplicate literals at import time, so inspect
+        # the source as well as the loaded mapping.
+        source = APP_PATH.read_text(encoding="utf-8")
+        start = source.index("COLOR_MAP = {")
+        end = source.index("\n}", start)
+        block = source[start:end]
+        import re
+
+        keys = re.findall(r'^\s*"([^"]+)"\s*:', block, flags=re.MULTILINE)
+        self.assertEqual(len(keys), len(set(keys)))
+        self.assertEqual(len(app.COLOR_MAP), len(keys))
+
+    def test_make_colors_emits_every_mapped_key(self) -> None:
+        generated = app.make_colors(complete_scheme())
+        color_lines = [
+            line for line in generated.splitlines()
+            if line and not line.startswith("//")
+        ]
+        self.assertEqual(len(color_lines), len(app.COLOR_MAP))
+        self.assertIn("boxTextFgGood: #123456;", generated)
+
+    def test_make_colors_rejects_missing_fallback_roles(self) -> None:
+        scheme = complete_scheme()
+        scheme["colours"].pop("surfaceContainerLow")
+        scheme["colours"].pop("surfaceContainer")
+        with self.assertRaisesRegex(ValueError, "windowBg"):
+            app.make_colors(scheme)
+
+    def test_make_colors_rejects_invalid_hex(self) -> None:
+        scheme = complete_scheme()
+        scheme["colours"]["surfaceContainerLow"] = "not-a-colour"
+        with self.assertRaisesRegex(ValueError, "Invalid HEX"):
+            app.make_colors(scheme)
+
+
+class SchemeChecksumTests(unittest.TestCase):
+    def test_checksum_uses_configured_scheme_file(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            scheme_path = Path(directory) / "scheme.json"
+            contents = b'{"colours":{"primary":"#123456"}}'
+            scheme_path.write_bytes(contents)
+            with mock.patch.object(
+                app, "load_config", return_value={"scheme_file": str(scheme_path)}
+            ):
+                self.assertEqual(
+                    app._scheme_md5(),
+                    hashlib.md5(contents).hexdigest(),
+                )
+
+    def test_checksum_returns_none_when_scheme_is_missing(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            scheme_path = Path(directory) / "missing.json"
+            with mock.patch.object(
+                app, "load_config", return_value={"scheme_file": str(scheme_path)}
+            ):
+                self.assertIsNone(app._scheme_md5())
+
+
+class ArchiveGenerationTests(unittest.TestCase):
+    def test_generate_writes_archive_and_saves_exact_scheme_checksum(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            scheme_path = root / "scheme.json"
+            scheme_bytes = __import__("json").dumps(
+                complete_scheme()
+            ).encode("utf-8")
+            scheme_path.write_bytes(scheme_bytes)
+            output_path = root / "current.tdesktop-theme"
+            config = {
+                "scheme_file": str(scheme_path),
+                "output_file": str(output_path),
+                "background": {"enabled": False},
+            }
+            saved_checksums: list[str] = []
+
+            with (
+                mock.patch.object(app, "load_config", return_value=config),
+                mock.patch.object(app, "get_wallpaper", return_value=root / "wallpaper.png"),
+                mock.patch.object(
+                    app, "process_wallpaper", return_value=("background.jpg", None)
+                ),
+                mock.patch.object(
+                    app, "_save_scheme_md5", side_effect=saved_checksums.append
+                ),
+            ):
+                result = app.generate()
+
+            self.assertEqual(result, output_path)
+            self.assertTrue(output_path.is_file())
+            self.assertEqual(
+                saved_checksums,
+                [hashlib.md5(scheme_bytes).hexdigest()],
+            )
+            with zipfile.ZipFile(output_path) as archive:
+                self.assertEqual(archive.namelist(), ["colors.tdesktop-theme"])
+                self.assertIsNone(archive.testzip())
+
+    def test_background_rebuild_preserves_colors_and_replaces_wallpaper(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output_path = root / "current.tdesktop-theme"
+            original_colors = "windowBg: #123456;\n"
+            with zipfile.ZipFile(output_path, "w") as archive:
+                archive.writestr("colors.tdesktop-theme", original_colors)
+                archive.writestr("background.jpg", b"old-wallpaper")
+
+            config = {
+                "output_file": str(output_path),
+                "background": {"enabled": True},
+            }
+            with (
+                mock.patch.object(app, "load_config", return_value=config),
+                mock.patch.object(app, "get_wallpaper", return_value=root / "wallpaper.png"),
+                mock.patch.object(
+                    app, "process_wallpaper",
+                    return_value=("background.jpg", b"new-wallpaper"),
+                ),
+            ):
+                app.rebuild_background()
+
+            with zipfile.ZipFile(output_path) as archive:
+                self.assertEqual(
+                    archive.read("colors.tdesktop-theme").decode("utf-8"),
+                    original_colors,
+                )
+                self.assertEqual(archive.read("background.jpg"), b"new-wallpaper")
+                self.assertIsNone(archive.testzip())
+
+
+class TelegramBinaryDiscoveryTests(unittest.TestCase):
+    def test_detects_common_binary_name(self) -> None:
+        def which(command: str) -> str | None:
+            return {
+                "Telegram": None,
+                "telegram-desktop": "/usr/bin/telegram-desktop",
+            }.get(command)
+
+        with mock.patch.object(app.shutil, "which", side_effect=which):
+            self.assertEqual(
+                app.find_telegram_binary(),
+                "/usr/bin/telegram-desktop",
+            )
+
+    def test_uses_legacy_fallback_when_not_found(self) -> None:
+        with mock.patch.object(app.shutil, "which", return_value=None):
+            self.assertEqual(app.find_telegram_binary(), "/usr/bin/Telegram")
+
+
+INSTALLER_PATH = Path(__file__).resolve().parents[1] / "install.py"
+INSTALLER_SPEC = importlib.util.spec_from_file_location("caelestia_theme_installer", INSTALLER_PATH)
+assert INSTALLER_SPEC is not None and INSTALLER_SPEC.loader is not None
+installer = importlib.util.module_from_spec(INSTALLER_SPEC)
+INSTALLER_SPEC.loader.exec_module(installer)
+
+
+class InstallerUnitTests(unittest.TestCase):
+    def test_unit_passes_mode_expansion_to_shell(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with (
+                mock.patch.object(installer, "SYSTEMD", root / "systemd/user"),
+                mock.patch.object(installer, "APP_DIR", root / "app"),
+            ):
+                installer.install_unit()
+
+            unit = (root / "systemd/user/caelestia-telegram-theme.service").read_text(
+                encoding="utf-8"
+            )
+            self.assertIn('${CAELESTIA_MODE:-full}', unit)
+            self.assertIn("generate --mode", unit)
+            self.assertNotIn("caelestia-telegram-theme update", unit)
+
+
+if __name__ == "__main__":
+    unittest.main()

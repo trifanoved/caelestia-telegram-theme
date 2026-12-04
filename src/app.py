@@ -10,12 +10,14 @@ import logging
 import os
 from pathlib import Path
 import signal
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
 import zipfile
 import io
+import hashlib
 
 
 HOME = Path.home()
@@ -30,15 +32,26 @@ DEFAULT_OUTPUT = DATA_DIR / "caelestia-telegram-theme/current.tdesktop-theme"
 LOG_FILE = APP_STATE / "manager.log"
 LOCK_FILE = APP_STATE / "trigger.lock"
 
+
+def find_telegram_binary() -> str:
+    """Find a common Telegram Desktop executable, with the original path as fallback."""
+    for command in ("Telegram", "telegram-desktop", "telegram-desktop-bin", "telegram"):
+        candidate = shutil.which(command)
+        if candidate:
+            return candidate
+    return "/usr/bin/Telegram"
+
+
 # Retains the user's existing colour design while sourcing every value from
 # Caelestia's Material 3 scheme. Fallbacks are only used if a role is absent.
 COLOR_MAP = {
-    "windowBg": ("surface", "background"),
+    "windowBg": ("surfaceContainerLow", "surfaceContainer"),
     "windowFg": ("onSurface", "text"),
     "windowBgOver": ("surfaceContainerHigh", "surfaceVariant"),
     "windowBgActive": ("primary", "surfaceTint"),
     "windowFgActive": ("onPrimary", "onSurface"),
     "windowActiveTextFg": ("primary", "surfaceTint"),
+    "windowSubTextFg": ("onSurface", "text"),
     "topBarBg": ("surfaceContainer", "surface"),
     "titleBg": ("surfaceContainer", "surface"),
     "titleBgActive": ("surfaceContainer", "surface"),
@@ -50,24 +63,28 @@ COLOR_MAP = {
     "dialogsNameFgActive": ("onPrimaryContainer", "onSurface"),
     "dialogsTextFg": ("onSurfaceVariant", "subtext1"),
     "dialogsTextFgActive": ("onPrimaryContainer", "onSurface"),
-    "dialogsTextFgOver": ("onSurfaceVariant", "subtext1"),
-    "dialogsTextFgService": ("primary", "windowActiveTextFg"),
-    "dialogsTextFgServiceOver": ("primary", "windowActiveTextFg"),
-    "dialogsTextFgServiceActive": ("onPrimaryContainer", "primary"),
+    "dialogsTextFgOver": ("onSurface", "text"),
+    "dialogsTextFgService": ("primary", "surfaceTint"),
+    "dialogsTextFgServiceOver": ("primary", "surfaceTint"),
+    "dialogsTextFgServiceActive": ("onPrimaryContainer", "onSurface"),
     "dialogsDateFg": ("onSurfaceVariant", "subtext1"),
-    "dialogsDateFgActive": ("onPrimaryContainer", "onSurfaceVariant"),
+    "dialogsDateFgActive": ("onPrimaryContainer", "onSurface"),
     "filterInputInactiveBg": ("surfaceContainerHigh", "surfaceVariant"),
     "filterInputActiveBg": ("surfaceContainerHighest", "surfaceContainerHigh"),
     "filterInputBorderFg": ("outline", "outlineVariant"),
-    "sideBarBg": ("surface", "background"),
+    "sideBarBg": ("surfaceContainer", "surfaceContainerLow"),
     "sideBarBgActive": ("primaryContainer", "surfaceContainerHigh"),
     "sideBarTextFg": ("onSurface", "text"),
     "sideBarTextFgActive": ("onPrimaryContainer", "onSurface"),
     "sideBarIconFg": ("onSurfaceVariant", "subtext1"),
-    "sideBarIconFgActive": ("primary", "surfaceTint"),
+    "sideBarIconFgActive": ("onPrimaryContainer", "onSurface"),
+
+    # Telegram emoji picker surfaces
+    "emojiPanBg": ("surfaceContainer", "surfaceContainerLow"),
+    "emojiPanCategories": ("surfaceContainerHigh", "surfaceContainer"),
     
     "sideBarBadgeBg": ("primary", "surfaceTint"),
-    "sideBarBadgeBgMuted": ("secondary", "primary"),
+    "sideBarBadgeBgMuted": ("primary", "surfaceTint"),
     "sideBarBadgeFg": ("onPrimary", "onSurface"),
 
     "historyPeer1NameFg": ("primary", "surfaceTint"),
@@ -78,12 +95,10 @@ COLOR_MAP = {
     "historyPeer6NameFg": ("tertiary", "secondary"),
     "historyPeer7NameFg": ("primary", "surfaceTint"),
     "historyPeer8NameFg": ("secondary", "primary"),
-    "historyBg": ("background", "surface"),
     "historyTextInFg": ("onSurface", "text"),
-    "historyTextOutFg": ("onSurface", "text"),
+    "historyTextOutFg": ("onPrimaryContainer", "onSurface"),
     "msgInBg": ("surfaceContainerLow", "surfaceContainer"),
     "msgOutBg": ("primaryContainer", "surfaceContainerHigh"),
-    "msgDateFg": ("onSurfaceVariant", "subtext1"),
     "msgServiceFg": ("onSurfaceVariant", "subtext1"),
     "msgServiceBg": ("surfaceContainer", "surface"),
     "msgOutDateFg": ("onPrimaryContainer", "onSurface"),
@@ -100,20 +115,19 @@ COLOR_MAP = {
     "windowBgRipple": ("primaryContainer", "surfaceContainerHighest"),
 
     # Dialogs: hover and unread counters
-    "dialogsTextFgOver": ("onSurface", "text"),
-    "dialogsDateFgOver": ("onSurfaceVariant", "subtext1"),
+    "dialogsDateFgOver": ("onSurface", "text"),
 
     "dialogsUnreadBg": ("primary", "surfaceTint"),
-    "dialogsUnreadBgMuted": ("secondary", "primary"),
+    "dialogsUnreadBgMuted": ("primary", "surfaceTint"),
     "dialogsUnreadFg": ("onPrimary", "onSurface"),
 
     "dialogsUnreadBgOver": ("primaryDim", "primary"),
-    "dialogsUnreadBgMutedOver": ("secondary", "primary"),
+    "dialogsUnreadBgMutedOver": ("primaryDim", "primary"),
     "dialogsUnreadFgOver": ("onPrimary", "onSurface"),
 
-    "dialogsUnreadBgActive": ("primary", "surfaceTint"),
-    "dialogsUnreadBgMutedActive": ("secondary", "primary"),
-    "dialogsUnreadFgActive": ("onPrimary", "onSurface"),
+    "dialogsUnreadBgActive": ("onPrimaryContainer", "onSurface"),
+    "dialogsUnreadBgMutedActive": ("onPrimaryContainer", "onSurface"),
+    "dialogsUnreadFgActive": ("primaryContainer", "surfaceContainerHigh"),
 
     "notificationBg": ("surfaceContainerHigh", "surface"),
     "notificationsBoxMonitorFg": ("onSurface", "text"),
@@ -142,12 +156,10 @@ COLOR_MAP = {
 
     # Message selection
     "msgInBgSelected": ("secondaryContainer", "surfaceContainerHighest"),
-    "msgOutBgSelected": ("primaryDim", "primaryContainer"),
+    "msgOutBgSelected": ("primaryDim", "primary"),
     "msgSelectOverlay": ("primaryContainer", "secondaryContainer"),
 
     # System messages and unread separator
-    "historySystemBg": ("surfaceContainerHigh", "surfaceVariant"),
-    "historySystemFg": ("onSurface", "text"),
     "historyUnreadBarBg": ("primaryContainer", "surfaceContainerHighest"),
     "historyUnreadBarBorder": ("surface", "background"),
     "historyUnreadBarFg": ("onPrimaryContainer", "onSurface"),
@@ -161,26 +173,26 @@ COLOR_MAP = {
         # Sent message checkmarks
     "dialogsSentIconFg": ("primary", "surfaceTint"),
     "dialogsSentIconFgOver": ("primary", "surfaceTint"),
-    "dialogsSentIconFgActive": ("primary", "surfaceTint"),
+    "dialogsSentIconFgActive": ("onPrimaryContainer", "onPrimary"),
 
     "historyOutIconFg": ("primary", "surfaceTint"),
-    "historyOutIconFgSelected": ("onPrimaryContainer", "primary"),
+    "historyOutIconFgSelected": ("onPrimary", "onSurface"),
 
-    "historySendingOutIconFg": ("secondary", "primary"),
+    "historySendingOutIconFg": ("onPrimaryContainer", "onSurface"),
     "historySendingInIconFg": ("onSurfaceVariant", "subtext1"),
 
         # Reply previews inside message bubbles
     "msgInServiceFg": ("secondary", "primary"),
     "msgInServiceFgSelected": ("onSecondaryContainer", "onSurface"),
 
-    "msgOutServiceFg": ("primary", "surfaceTint"),
-    "msgOutServiceFgSelected": ("onPrimaryContainer", "primary"),
+    "msgOutServiceFg": ("onPrimaryContainer", "onSurface"),
+    "msgOutServiceFgSelected": ("onPrimary", "onSurface"),
 
     "msgInReplyBarColor": ("secondary", "primary"),
     "msgInReplyBarSelColor": ("onSecondaryContainer", "primary"),
 
     "msgOutReplyBarColor": ("primary", "surfaceTint"),
-    "msgOutReplyBarSelColor": ("onPrimaryContainer", "primary"),
+    "msgOutReplyBarSelColor": ("onPrimary", "onSurface"),
 
     "msgImgReplyBarColor": ("primary", "surfaceTint"),
 
@@ -189,13 +201,306 @@ COLOR_MAP = {
     "historyReplyIconFg": ("primary", "surfaceTint"),
     "historyReplyCancelFg": ("onSurfaceVariant", "subtext1"),
     "historyReplyCancelFgOver": ("primary", "surfaceTint"),
+    # File cards and download indicators
+    "msgFile1Bg": ("primary", "surfaceTint"),
+    "msgFile1BgDark": ("primaryDim", "primary"),
+    "msgFile1BgOver": ("primaryDim", "primary"),
+    "msgFile1BgSelected": ("primary", "surfaceTint"),
+    "msgFile2Bg": ("success", "secondary"),
+    "msgFile2BgDark": ("successContainer", "surfaceContainerHigh"),
+    "msgFile2BgOver": ("success", "secondary"),
+    "msgFile2BgSelected": ("success", "secondary"),
+    "msgFile3Bg": ("error", "primary"),
+    "msgFile3BgDark": ("errorDim", "error"),
+    "msgFile3BgOver": ("errorDim", "error"),
+    "msgFile3BgSelected": ("error", "primary"),
+    "msgFile4Bg": ("tertiary", "secondary"),
+    "msgFile4BgDark": ("tertiaryDim", "tertiary"),
+    "msgFile4BgOver": ("tertiaryDim", "tertiary"),
+    "msgFile4BgSelected": ("tertiary", "secondary"),
+    "msgFileInBg": ("surfaceContainerHigh", "surfaceVariant"),
+    "msgFileInBgOver": ("surfaceContainerHighest", "surfaceContainerHigh"),
+    "msgFileInBgSelected": ("primaryContainer", "surfaceContainerHigh"),
+    "msgFileOutBg": ("surfaceContainerHigh", "surfaceVariant"),
+    "msgFileOutBgSelected": ("primaryContainer", "surfaceContainerHigh"),
+    "msgFileThumbLinkInFg": ("primary", "surfaceTint"),
+    "msgFileThumbLinkInFgSelected": ("onSecondaryContainer", "onSurface"),
+    "msgFileThumbLinkOutFg": ("onPrimaryContainer", "onSurface"),
+    "msgFileThumbLinkOutFgSelected": ("onPrimary", "onSurface"),
+    "msgDateImgBg": ("surfaceContainerHighest", "surfaceContainerHigh"),
+    "msgDateImgBgOver": ("surfaceContainerHigh", "surfaceVariant"),
+    "msgDateImgBgSelected": ("primaryContainer", "surfaceContainerHigh"),
+
+    # Telegram's actual theme keys for file icons and selection checks
+    "historyFileInIconFg": ("onSurface", "text"),
+    "historyFileInIconFgSelected": ("onSecondaryContainer", "onSurface"),
+    "historyFileOutIconFg": ("onPrimaryContainer", "onSurface"),
+    "historyFileOutIconFgSelected": ("onPrimary", "onSurface"),
+    "mediaviewFileRedCornerFg": ("error", "primary"),
+    "mediaviewFileYellowCornerFg": ("tertiary", "secondary"),
+    "mediaviewFileGreenCornerFg": ("success", "primary"),
+    "mediaviewFileBlueCornerFg": ("primary", "surfaceTint"),
+    "overviewCheckBorder": ("outlineVariant", "outline"),
+    "overviewCheckBgActive": ("primary", "surfaceTint"),
+    "overviewCheckFgActive": ("onPrimary", "onSurface"),
+    "boxTextFgGood": ("primary", "surfaceTint"),
+    "settingsIconBg1": ("primaryContainer", "surfaceContainerHigh"),
+    "settingsIconBg2": ("secondaryContainer", "surfaceContainerHigh"),
+    "settingsIconBg3": ("surfaceContainerHigh", "surfaceContainer"),
+    "settingsIconBg4": ("errorContainer", "surfaceContainerHigh"),
+    "settingsIconBg5": ("primaryContainer", "surfaceContainerHigh"),
+    "settingsIconBg6": ("secondaryContainer", "surfaceContainerHigh"),
+    "settingsIconBg8": ("surfaceContainerHighest", "surfaceContainerHigh"),
+    "settingsIconBgArchive": ("surfaceContainerHigh", "surfaceContainer"),
+
+
+    # Selection indicators in shared media and file lists
+    "overviewCheckBg": ("surfaceContainerHigh", "surfaceContainer"),
+    "overviewPhotoSelectOverlay": ("primaryContainer", "surfaceContainerHigh"),
+
+    # Popup menus and separators
+    "menuFgDisabled": ("onSurfaceVariant", "subtext1"),
+    "menuSeparatorFg": ("outlineVariant", "surfaceContainerHighest"),
+    "menuSubmenuArrowFg": ("onSurfaceVariant", "subtext1"),
+
+    # Settings dialogs, rows, and controls
+    "boxBg": ("surfaceContainer", "surface"),
+    "boxTextFg": ("onSurface", "text"),
+    "boxTitleFg": ("onSurface", "text"),
+    "boxTitleAdditionalFg": ("onSurfaceVariant", "subtext1"),
+    "contactsBg": ("surfaceContainer", "surface"),
+    "contactsBgOver": ("surfaceContainerHigh", "surfaceVariant"),
+    "contactsNameFg": ("onSurface", "text"),
+    "contactsStatusFg": ("onSurfaceVariant", "subtext1"),
+    "contactsStatusFgOver": ("onSurface", "text"),
+    "contactsStatusFgOnline": ("primary", "surfaceTint"),
+    "membersAboutLimitFg": ("onSurfaceVariant", "subtext1"),
+    "checkboxFg": ("outline", "outlineVariant"),
+    "sliderBgInactive": ("surfaceContainerHighest", "surfaceVariant"),
+    "sliderBgActive": ("primary", "surfaceTint"),
+    "tooltipBg": ("surfaceContainerHighest", "surfaceContainerHigh"),
+    "tooltipFg": ("onSurface", "text"),
+    "tooltipBorderFg": ("outlineVariant", "surfaceContainerHighest"),
+    "mainMenuBg": ("surfaceContainer", "surface"),
+
+
+    # Window text states and hover contrast
+    "windowFgOver": ("onSurface", "text"),
+    "windowSubTextFgOver": ("onSurface", "text"),
+    "windowBoldFg": ("onSurface", "text"),
+    "windowBoldFgOver": ("onSurface", "text"),
+
+    # Button foreground states
+    "activeButtonFgOver": ("onPrimary", "onSurface"),
+    "activeButtonSecondaryFg": ("onPrimary", "onSurface"),
+    "activeButtonSecondaryFgOver": ("onPrimary", "onSurface"),
+    "lightButtonFgOver": ("onSurface", "text"),
+
+    # Settings boxes and controls
+    "boxTextFgError": ("error", "primary"),
+    "boxSearchBg": ("surfaceContainerHigh", "surfaceContainer"),
+    "boxTitleCloseFg": ("onSurfaceVariant", "subtext1"),
+    "boxTitleCloseFgOver": ("primary", "surfaceTint"),
+    "boxDividerBg": ("surfaceContainerHigh", "surfaceContainer"),
+    "boxDividerFg": ("outlineVariant", "outline"),
+
+    # Dialog list icons, labels, and their hover / active states
+    "dialogsChatIconFg": ("onSurface", "text"),
+    "dialogsMenuIconFg": ("onSurfaceVariant", "subtext1"),
+    "dialogsMenuIconFgOver": ("primary", "surfaceTint"),
+    "dialogsDraftFg": ("error", "primary"),
+    "dialogsVerifiedIconBg": ("primary", "surfaceTint"),
+    "dialogsVerifiedIconFg": ("onPrimary", "onSurface"),
+    "dialogsSendingIconFg": ("onSurfaceVariant", "subtext1"),
+    "dialogsArchiveFg": ("onSurfaceVariant", "subtext1"),
+    "dialogsOnlineBadgeFg": ("primary", "surfaceTint"),
+    "dialogsScamFg": ("error", "primary"),
+    "dialogsChatIconFgOver": ("onSurface", "text"),
+    "dialogsDraftFgOver": ("error", "primary"),
+    "dialogsVerifiedIconBgOver": ("primary", "surfaceTint"),
+    "dialogsVerifiedIconFgOver": ("onPrimary", "onSurface"),
+    "dialogsSendingIconFgOver": ("onSurface", "text"),
+    "dialogsArchiveFgOver": ("onSurface", "text"),
+    "dialogsScamFgOver": ("error", "primary"),
+    "dialogsChatIconFgActive": ("onPrimaryContainer", "onSurface"),
+    "dialogsDraftFgActive": ("onPrimaryContainer", "onSurface"),
+    "dialogsVerifiedIconBgActive": ("onPrimaryContainer", "primaryContainer"),
+    "dialogsVerifiedIconFgActive": ("primaryContainer", "onPrimaryContainer"),
+    "dialogsSendingIconFgActive": ("onPrimaryContainer", "onSurface"),
+    "dialogsOnlineBadgeFgActive": ("onPrimaryContainer", "onSurface"),
+    "dialogsScamFgActive": ("onPrimaryContainer", "onSurface"),
+    "dialogsRippleBg": ("primaryContainer", "surfaceContainerHigh"),
+    "dialogsRippleBgActive": ("primary", "surfaceTint"),
+    "dialogsMentionIconFg": ("primary", "surfaceTint"),
+    "dialogsReactionIconFg": ("error", "primary"),
+    "dialogsPollIconFg": ("tertiary", "secondary"),
+
+    # Emoji picker section header
+    "emojiPanHeaderFg": ("onSurfaceVariant", "subtext1"),
+    "emojiPanHeaderBg": ("surfaceContainerHigh", "surfaceContainer"),
+
+    # Selected text, links, and filenames inside message bubbles
+    "historyTextInFgSelected": ("onSecondaryContainer", "onSurface"),
+    "historyTextOutFgSelected": ("onPrimary", "onPrimaryContainer"),
+    "historyLinkInFg": ("primary", "surfaceTint"),
+    "historyLinkInFgSelected": ("onSecondaryContainer", "onSurface"),
+    "historyLinkOutFg": ("primary", "surfaceTint"),
+    "historyLinkOutFgSelected": ("onPrimary", "onPrimaryContainer"),
+    "historyFileNameInFg": ("onSurface", "text"),
+    "historyFileNameInFgSelected": ("onSecondaryContainer", "onSurface"),
+    "historyFileNameOutFg": ("onPrimaryContainer", "onSurface"),
+    "historyFileNameOutFgSelected": ("onPrimary", "onPrimaryContainer"),
+    "historyPeer1NameFgSelected": ("primary", "surfaceTint"),
+    "historyPeer2NameFgSelected": ("secondary", "primary"),
+    "historyPeer3NameFgSelected": ("tertiary", "secondary"),
+    "historyPeer4NameFgSelected": ("primary", "surfaceTint"),
+    "historyPeer5NameFgSelected": ("secondary", "primary"),
+    "historyPeer6NameFgSelected": ("tertiary", "secondary"),
+    "historyPeer7NameFgSelected": ("primary", "surfaceTint"),
+    "historyPeer8NameFgSelected": ("secondary", "primary"),
+
+    # Userpic and call accents
+    "historyPeerUserpicFg": ("onPrimary", "onSurface"),
+    "historyPeer1UserpicBg": ("primary", "surfaceTint"),
+    "historyPeer2UserpicBg": ("success", "secondary"),
+    "historyPeer3UserpicBg": ("tertiary", "secondary"),
+    "historyPeer4UserpicBg": ("error", "primary"),
+    "historyPeer5UserpicBg": ("secondary", "primary"),
+    "historyPeer6UserpicBg": ("primaryDim", "primary"),
+    "historyPeer7UserpicBg": ("success", "secondary"),
+    "historyPeer8UserpicBg": ("tertiaryDim", "tertiary"),
+    "historyPeer1UserpicBg2": ("primaryDim", "primary"),
+    "historyPeer2UserpicBg2": ("secondary", "primary"),
+    "historyPeer3UserpicBg2": ("tertiaryDim", "tertiary"),
+    "historyPeer4UserpicBg2": ("tertiary", "primary"),
+    "historyPeer5UserpicBg2": ("secondaryDim", "secondary"),
+    "historyPeer6UserpicBg2": ("primary", "primaryDim"),
+    "historyPeer7UserpicBg2": ("primary", "primaryDim"),
+    "historyPeer8UserpicBg2": ("tertiary", "tertiaryDim"),
+    "historyPeerSavedMessagesBg": ("primary", "surfaceTint"),
+    "historyPeerSavedMessagesBg2": ("primaryDim", "primary"),
+    "historyPeerArchiveUserpicBg": ("primary", "surfaceTint"),
+    "historyIconFgInverted": ("onPrimary", "onSurface"),
+    "historySendingInvertedIconFg": ("onPrimary", "onSurface"),
+    "historyCallArrowInFg": ("primary", "surfaceTint"),
+    "historyCallArrowInFgSelected": ("onSecondaryContainer", "onSurface"),
+    "historyCallArrowMissedInFg": ("error", "primary"),
+    "historyCallArrowMissedInFgSelected": ("onSecondaryContainer", "onSurface"),
+    "historyCallArrowOutFg": ("primary", "surfaceTint"),
+    "historyCallArrowOutFgSelected": ("onPrimary", "onPrimaryContainer"),
+
+    # History navigation and composer
+    "historyForwardChooseBg": ("surfaceContainerHigh", "surfaceContainer"),
+    "historyForwardChooseFg": ("onSurface", "text"),
+    "historyToDownBg": ("surfaceContainer", "surface"),
+    "historyToDownBgOver": ("surfaceContainerHigh", "surfaceVariant"),
+    "historyToDownBgRipple": ("primaryContainer", "surfaceContainerHighest"),
+    "historyToDownFg": ("onSurfaceVariant", "subtext1"),
+    "historyToDownFgOver": ("primary", "surfaceTint"),
+    "historyComposeAreaFgService": ("onSurfaceVariant", "subtext1"),
+    "historySendIconFg": ("primary", "surfaceTint"),
+    "historySendIconFgOver": ("primary", "surfaceTint"),
+    "historyPinnedBg": ("surfaceContainerHigh", "surfaceContainer"),
+    "historyComposeButtonBg": ("surfaceContainerHigh", "surfaceContainer"),
+    "historyComposeButtonBgOver": ("surfaceContainerHighest", "surfaceContainerHigh"),
+    "historyComposeButtonBgRipple": ("primaryContainer", "surfaceContainerHighest"),
+
+    # Message metadata, selected dates, service panels, and code text
+    "msgStickerOverlay": ("primaryContainer", "surfaceContainerHigh"),
+    "msgInDateFg": ("onSurfaceVariant", "subtext1"),
+    "msgInDateFgSelected": ("onSecondaryContainer", "onSurface"),
+    "msgOutDateFgSelected": ("onPrimary", "onPrimaryContainer"),
+    "msgServiceBgSelected": ("surfaceContainerHigh", "surfaceContainer"),
+    "msgDateImgFg": ("onSurface", "text"),
+    "msgInMonoFg": ("primary", "surfaceTint"),
+    "msgInMonoFgSelected": ("onSecondaryContainer", "onSurface"),
+    "msgOutMonoFg": ("onPrimaryContainer", "onSurface"),
+    "msgOutMonoFgSelected": ("onPrimary", "onPrimaryContainer"),
+
+    # Download progress and thumbnail controls
+    "historyFileInRadialFg": ("onSurfaceVariant", "subtext1"),
+    "historyFileInRadialFgSelected": ("onSecondaryContainer", "onSurface"),
+    "historyFileOutRadialFg": ("onPrimaryContainer", "onSurface"),
+    "historyFileOutRadialFgSelected": ("onPrimary", "onSurface"),
+    "historyFileThumbIconFg": ("onSurface", "text"),
+    "historyFileThumbIconFgSelected": ("onPrimaryContainer", "onSurface"),
+    "historyFileThumbRadialFg": ("onSurfaceVariant", "subtext1"),
+    "historyFileThumbRadialFgSelected": ("onPrimaryContainer", "onSurface"),
+    "historyVideoMessageProgressFg": ("primary", "surfaceTint"),
+
+    # Voice message waveforms
+    "msgWaveformInActive": ("primary", "surfaceTint"),
+    "msgWaveformInActiveSelected": ("onSecondaryContainer", "onSurface"),
+    "msgWaveformInInactive": ("outlineVariant", "onSurfaceVariant"),
+    "msgWaveformInInactiveSelected": ("onSecondaryContainer", "onSurface"),
+    "msgWaveformOutActive": ("primary", "surfaceTint"),
+    "msgWaveformOutActiveSelected": ("onPrimary", "onPrimaryContainer"),
+    "msgWaveformOutInactive": ("onPrimaryContainer", "onSurface"),
+    "msgWaveformOutInactiveSelected": ("onPrimary", "onPrimaryContainer"),
+
+    # Side bar and settings icon foregrounds
+    "sideBarBgRipple": ("primaryContainer", "surfaceContainerHigh"),
+    "sideBarBadgeBgActive": ("primary", "surfaceTint"),
+    "sideBarBadgeBgMutedActive": ("primary", "surfaceTint"),
+    "settingsIconFg": ("onSurface", "text"),
+
+    # Verified profile badge
+    "profileVerifiedCheckBg": ("primary", "surfaceTint"),
+    "profileVerifiedCheckFg": ("onPrimary", "onSurface"),
+
+    # Audio player and media status text
+    "mediaInFg": ("onSurfaceVariant", "subtext1"),
+    "mediaInFgSelected": ("onSecondaryContainer", "onSurface"),
+    "mediaOutFg": ("onPrimaryContainer", "onSurface"),
+    "mediaOutFgSelected": ("onPrimary", "onSurface"),
+    "mediaPlayerBg": ("surfaceContainer", "surface"),
+    "mediaPlayerActiveFg": ("primary", "surfaceTint"),
+    "mediaPlayerInactiveFg": ("outlineVariant", "onSurfaceVariant"),
+    "mediaPlayerDisabledFg": ("onSurfaceVariant", "subtext1"),
+
+    # Bot keyboard controls
+    "msgBotKbIconFg": ("onSurfaceVariant", "subtext1"),
+
+    # Media Viewer surfaces and controls
+    "mediaviewFileBg": ("surfaceContainerHigh", "surfaceContainer"),
+    "mediaviewFileNameFg": ("onSurface", "text"),
+    "mediaviewFileSizeFg": ("onSurfaceVariant", "subtext1"),
+    "mediaviewFileExtFg": ("onPrimary", "onSurface"),
+    "mediaviewMenuBg": ("surfaceContainer", "surface"),
+    "mediaviewMenuBgOver": ("surfaceContainerHigh", "surfaceVariant"),
+    "mediaviewMenuBgRipple": ("primaryContainer", "surfaceContainerHighest"),
+    "mediaviewMenuFg": ("onSurface", "text"),
+    "mediaviewBg": ("surfaceDim", "surface"),
+    "mediaviewVideoBg": ("surfaceDim", "surface"),
+    "mediaviewControlBg": ("surfaceContainerHigh", "surfaceContainer"),
+    "mediaviewControlFg": ("onSurface", "text"),
+    "mediaviewCaptionBg": ("surfaceContainer", "surface"),
+    "mediaviewCaptionFg": ("onSurface", "text"),
+    "mediaviewTextLinkFg": ("primary", "surfaceTint"),
+    "mediaviewSaveMsgBg": ("primary", "surfaceTint"),
+    "mediaviewSaveMsgFg": ("onPrimary", "onSurface"),
+    "mediaviewPlaybackActive": ("primary", "surfaceTint"),
+    "mediaviewPlaybackInactive": ("surfaceContainerHighest", "surfaceContainerHigh"),
+    "mediaviewPlaybackActiveOver": ("primaryDim", "primary"),
+    "mediaviewPlaybackInactiveOver": ("surfaceContainerHigh", "surfaceVariant"),
+    "mediaviewPlaybackProgressFg": ("primary", "surfaceTint"),
+    "mediaviewPlaybackIconFg": ("onSurface", "text"),
+    "mediaviewPlaybackIconFgOver": ("onSurface", "text"),
+    "mediaviewPlaybackIconRipple": ("primaryContainer", "surfaceContainerHigh"),
+    "mediaviewPipControlsFg": ("onSurface", "text"),
+    "mediaviewPipControlsFgOver": ("onSurface", "text"),
+    "mediaviewPipPlaybackActive": ("primary", "surfaceTint"),
+    "mediaviewPipPlaybackInactive": ("surfaceContainerHighest", "surfaceContainerHigh"),
+    "mediaviewTransparentBg": ("surfaceContainerHigh", "surfaceContainer"),
+    "mediaviewTransparentFg": ("onSurfaceVariant", "subtext1"),
+
 }
 
 def load_config() -> dict:
     defaults = {
         "scheme_file": str(SCHEME_FILE),
         "output_file": str(DEFAULT_OUTPUT),
-        "telegram_binary": "/usr/bin/Telegram",
+        "telegram_binary": find_telegram_binary(),
         "restart_timeout_seconds": 20,
         "background": {
             "enabled": True,
@@ -421,12 +726,24 @@ def make_colors(scheme: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def generate() -> Path:
+def generate(mode: str = "full") -> Path:
+    """Generate the Caelestia Telegram theme archive.
+
+    Args:
+        mode: ``"full"`` regenerates colors + wallpaper;
+              ``"bg-only"`` re-uses existing colors and only refreshes the
+              wallpaper inside the current archive.
+    """
     config = load_config()
     scheme_path = Path(config["scheme_file"]).expanduser()
     output_path = Path(config["output_file"]).expanduser()
 
-    scheme = json.loads(scheme_path.read_text(encoding="utf-8"))
+    if mode == "bg-only":
+        return rebuild_background()
+
+
+    scheme_data = scheme_path.read_bytes()
+    scheme = json.loads(scheme_data)
     if not isinstance(scheme, dict):
         raise ValueError("scheme.json root must be a JSON object")
 
@@ -496,6 +813,78 @@ def generate() -> Path:
         output_path, scheme.get("name"), scheme.get("flavour"),
         scheme.get("mode"), scheme.get("variant"), wallpaper,
     )
+    print(output_path)
+
+    # Persist the checksum of the exact scheme data used for this generation.
+    # If scheme.json changes while generation is running, the next trigger
+    # will detect the newer contents and perform another full rebuild.
+    _save_scheme_md5(hashlib.md5(scheme_data).hexdigest())
+
+    return output_path
+
+
+def rebuild_background() -> Path:
+    """Regenerate only the wallpaper inside the existing theme archive,
+    keeping color definitions untouched.
+
+    Uses the current Caelestia wallpaper and background settings from config
+    (blur_radius, brightness).  The output ZIP is replaced atomically."""
+    config = load_config()
+    output_path = Path(config["output_file"]).expanduser()
+
+    if not output_path.exists():
+        raise FileNotFoundError(
+            f"Theme archive not found: {output_path}. "
+            "Run `generate` or `update` first."
+        )
+
+    wallpaper = get_wallpaper()
+    background_settings = config.get("background", {})
+    archive_filename, processed_data = process_wallpaper(
+        wallpaper, background_settings
+    )
+
+    # Build a new ZIP with the updated wallpaper.
+    fd, temp_name = tempfile.mkstemp(
+        prefix=output_path.name + ".", suffix=".tmp", dir=output_path.parent
+    )
+    os.close(fd)
+    temp_path = Path(temp_name)
+    try:
+        with zipfile.ZipFile(output_path, "r") as zin:
+            with zipfile.ZipFile(
+                temp_path, "w", compression=zipfile.ZIP_DEFLATED
+            ) as zout:
+                # Copy everything except the old wallpaper.
+                for item in zin.infolist():
+                    if item.filename != archive_filename:
+                        zout.writestr(item, zin.read(item.filename))
+
+                # Write the new wallpaper (if processing is enabled).
+                if processed_data is not None:
+                    zout.writestr(archive_filename, processed_data)
+                elif archive_filename in {
+                    info.filename for info in zin.infolist()
+                }:
+                    # Wallpaper was previously present but is now disabled —
+                    # simply don't copy it into the new archive.
+                    pass
+
+        # Validate before replacing.
+        with zipfile.ZipFile(temp_path, "r") as archive:
+            bad = archive.testzip()
+            if bad:
+                raise RuntimeError(f"Rebuilt archive failed validation: {bad}")
+
+        os.replace(temp_path, output_path)
+
+    finally:
+        try:
+            temp_path.unlink()
+        except FileNotFoundError:
+            pass
+
+    logging.info("Rebuilt background in %s", output_path)
     print(output_path)
     return output_path
 
@@ -717,6 +1106,29 @@ def restart_telegram() -> bool:
     return True
 
 
+def _scheme_md5() -> str | None:
+    """Return the configured Caelestia scheme checksum, or None if missing."""
+    scheme_path = Path(load_config()["scheme_file"]).expanduser()
+    try:
+        return hashlib.md5(scheme_path.read_bytes()).hexdigest()
+    except FileNotFoundError:
+        return None
+
+
+def _stored_scheme_md5() -> str | None:
+    """Read the last known scheme MD5 from app_state, or None."""
+    try:
+        return (APP_STATE / "scheme.md5").read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        return None
+
+
+def _save_scheme_md5(md5: str) -> None:
+    """Persist the scheme.json MD5 after a full generate."""
+    APP_STATE.mkdir(parents=True, exist_ok=True)
+    (APP_STATE / "scheme.md5").write_text(md5, encoding="utf-8")
+
+
 def trigger() -> None:
     # Import the compositor/session environment into the user systemd manager,
     # because services do not automatically inherit the hook's environment.
@@ -750,6 +1162,24 @@ def trigger() -> None:
         lock.write(str(now))
         lock.flush()
 
+    # Auto-detect whether colors changed by comparing scheme.json MD5
+    # against the last stored snapshot.
+    current_md5 = _scheme_md5()
+    stored_md5 = _stored_scheme_md5()
+
+    if current_md5 is None:
+        mode = "full"
+    elif current_md5 != stored_md5:
+        mode = "full"
+    else:
+        mode = "bg-only"
+
+    logging.info("trigger mode=%s (scheme_md5=%s)", mode, current_md5)
+
+    subprocess.run(
+        ["systemctl", "--user", "set-environment", f"CAELESTIA_MODE={mode}"],
+        check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
     subprocess.run(
         ["systemctl", "--user", "start", "--no-block",
          "caelestia-telegram-theme.service"],
@@ -850,6 +1280,14 @@ def configure() -> None:
 
     print(f"\nConfiguration saved to: {CONFIG_FILE}")
 
+
+    # Rebuild theme with new configuration.
+    print("\nRebuilding theme...")
+    try:
+        trigger()
+        print("Theme updated successfully.")
+    except Exception as e:
+        print(f"\nWarning: Failed to update theme automatically. Run 'caelestia-telegram-theme trigger' manually.")
     if background["enabled"]:
         try:
             import PIL  # noqa: F401
@@ -866,13 +1304,20 @@ def main() -> int:
     "action",
     choices=("generate", "update", "trigger", "status", "configure"),
     )
+    parser.add_argument(
+        "--mode",
+        choices=("full", "bg-only"),
+        default="full",
+        help="Generation mode: 'full' regenerates colors + wallpaper; "
+             "'bg-only' only refreshes the wallpaper inside the current archive (default: full)",
+    )
     args = parser.parse_args()
     setup_logging()
     try:
         if args.action == "generate":
-            generate()
+            generate(mode=args.mode)
         elif args.action == "update":
-            generate()
+            generate(mode=args.mode)
             restart_telegram()
         elif args.action == "trigger":
             trigger()
