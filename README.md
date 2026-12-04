@@ -32,9 +32,10 @@ Telegram in sync as the palette or wallpaper changes.
 ## Requirements
 
 - CachyOS / Arch Linux with the Caelestia CLI available as `caelestia`
-- Telegram Desktop installed at `/usr/bin/Telegram`
-- Python 3
+- Python 3.10 or newer
 - systemd user session
+- Telegram Desktop (needed to view the theme; it is not required by the installer
+  or by theme generation itself)
 - **`python-pillow`** — required by the default configuration
   (`background.enabled=true`). The installer offers to install it via
   `pacman`. If you disable wallpaper processing later, Pillow is not needed.
@@ -53,7 +54,8 @@ chmod +x install.sh uninstall.sh
 
 The installer:
 
-- checks for `python3`, `systemctl`, `caelestia` and `/usr/bin/Telegram`;
+- checks for Python 3.10+, `systemctl` and `caelestia`; it does not require
+  Telegram's executable to be at a fixed path;
 - checks for Pillow and, if missing, offers to install `python-pillow` via
   `pacman` (needed because wallpaper processing is on by default);
 - copies the generator to `~/.local/share/caelestia-telegram-theme/`;
@@ -249,11 +251,26 @@ suffix, preserving unrelated CLI configuration. It intentionally preserves:
 - This integration uses Caelestia CLI's documented `wallpaper.postHook` and
   `theme.postHook`; no Lua changes are required.
 - `hypr-user.lua` is left untouched.
-- If a custom Telegram binary is used, update `telegram_binary` in config.
+- The optional `update` command restarts Telegram. The app searches common
+  executable names (`Telegram`, `telegram-desktop`,
+  `telegram-desktop-bin`, `telegram`) automatically. For a custom install,
+  set `telegram_binary` in config. The normal `generate` and hook-driven
+  hot-reload workflow does not need the Telegram executable path.
 - Theme import is a one-time operation for the generated archive path. Later
   atomic replacements of that same file are picked up by Telegram automatically.
 - Wallpaper processing is on by default; install `python-pillow` or disable
   it with `configure` if you prefer not to use it.
+
+## Tests
+
+Run the standard-library test suite from the project root:
+
+```bash
+python3 -m unittest discover -s tests -v
+```
+
+The tests cover colour generation and validation, configured scheme checksums,
+Telegram executable discovery, and archive generation.
 
 ## License
 
