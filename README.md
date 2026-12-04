@@ -36,7 +36,8 @@ Telegram in sync as the palette or wallpaper changes.
 - Python 3.10 or newer
 - systemd user session
 - Telegram Desktop (needed to view the theme; it is not required by the installer
-  or by theme generation itself)
+  or by theme generation itself). Hot reload was manually verified with version
+  `7.4.4-1.1`; this is a tested reference version, not a declared minimum.
 - **`python-pillow`** — required by the default configuration
   (`background.enabled=true`). The installer offers to install it via
   `pacman`. If you disable wallpaper processing later, Pillow is not needed.
