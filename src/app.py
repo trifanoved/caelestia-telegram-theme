@@ -681,7 +681,7 @@ def process_wallpaper(
         if longest_side <= minimum_dimension:
             break
 
-        scale = max(0.5, 0.85)
+        scale = 0.85
         new_width = max(1, round(candidate.width * scale))
         new_height = max(1, round(candidate.height * scale))
 
