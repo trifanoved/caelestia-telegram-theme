@@ -109,9 +109,12 @@ When enabled:
 2. `GaussianBlur(background.blur_radius)` is applied (`0`–`100`);
 3. `Brightness(background.brightness)` is applied (`0`–`2`, `1.0` =
    unchanged);
-4. the result is encoded as JPEG and bundled as `background.jpg`,
+4. if necessary, the image is first resized to stay below Telegram Desktop's
+   25 Mi-pixel background limit (the generator uses a 24 Mi-pixel safety
+   margin);
+5. the result is encoded as JPEG and bundled as `background.jpg`,
    iteratively downscaled and re-encoded until it fits under 4 MiB
-   (Telegram's archive limit is 5 MiB).
+   (the complete theme archive must stay below 5 MiB).
 
 Set `blur_radius=0` and `brightness=1` to bundle the **current wallpaper
 unmodified** — Telegram then shows exactly what Caelestia shows.
