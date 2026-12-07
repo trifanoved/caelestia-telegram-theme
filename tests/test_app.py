@@ -194,6 +194,36 @@ class WallpaperCompressionTests(unittest.TestCase):
             ("background.jpg", None),
         )
 
+    def test_oversized_pixel_area_is_reduced_for_telegram(self) -> None:
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest("Pillow is not installed")
+
+        with tempfile.TemporaryDirectory() as directory:
+            source_path = Path(directory) / "high-resolution.png"
+            Image.new("RGB", (7042, 4699), (32, 48, 64)).save(source_path)
+
+            filename, data = app.process_wallpaper(
+                source_path,
+                {"enabled": True, "blur_radius": 0, "brightness": 1},
+            )
+
+            self.assertEqual(filename, "background.jpg")
+            self.assertIsNotNone(data)
+            with Image.open(__import__("io").BytesIO(data)) as result:
+                self.assertLessEqual(
+                    result.width * result.height,
+                    app.MAX_WALLPAPER_PIXELS,
+                )
+                self.assertLess(result.width, 7042)
+                self.assertLess(result.height, 4699)
+                self.assertAlmostEqual(
+                    result.width / result.height,
+                    7042 / 4699,
+                    places=2,
+                )
+
     def test_large_png_is_compressed_into_a_valid_jpeg(self) -> None:
         try:
             from PIL import Image
