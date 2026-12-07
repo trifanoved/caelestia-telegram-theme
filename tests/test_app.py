@@ -201,7 +201,7 @@ class WallpaperCompressionTests(unittest.TestCase):
             self.skipTest("Pillow is not installed")
 
         with tempfile.TemporaryDirectory() as directory:
-            source_path = Path(directory) / "large.jpg"
+            source_path = Path(directory) / "large.png"
             # A high-detail image exercises the quality/resize fallback without
             # relying on an external fixture or a particular wallpaper.
             image = Image.effect_noise((3000, 2000), 100).convert("RGB")
