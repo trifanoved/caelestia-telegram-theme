@@ -1190,23 +1190,21 @@ def trigger() -> None:
 
 
 def configure() -> None:
+    """Interactively configure wallpaper inclusion and processing."""
     config = load_config()
     background = config["background"]
 
     def ask_bool(prompt: str, current: bool) -> bool:
         default = "Y/n" if current else "y/N"
-
         while True:
             answer = input(f"{prompt} [{default}]: ").strip().lower()
-
             if not answer:
                 return current
             if answer in ("y", "yes"):
                 return True
             if answer in ("n", "no"):
                 return False
-
-            print("Enter y or n.")
+            print("Please enter y or n.")
 
     def ask_float(
         prompt: str,
@@ -1215,91 +1213,95 @@ def configure() -> None:
         maximum: float,
     ) -> float:
         while True:
-            answer = input(f"{prompt} [{current}]: ").strip()
-
+            answer = input(f"{prompt} [{current:g}]: ").strip()
             if not answer:
                 return current
-
             try:
                 value = float(answer)
             except ValueError:
-                print("Enter a valid number.")
+                print("Please enter a valid number.")
                 continue
-
             if minimum <= value <= maximum:
                 return value
+            print(f"Enter a value between {minimum:g} and {maximum:g}.")
 
-            print(f"Value must be between {minimum} and {maximum}.")
+    print("\nCaelestia Telegram Theme — wallpaper settings")
+    print("==============================================")
+    print("Current settings:")
+    print(f"  Include wallpaper: {'yes' if background['enabled'] else 'no'}")
+    print(f"  Blur radius:       {background['blur_radius']:g}")
+    print(f"  Brightness:        {background['brightness']:g}")
+    print()
+    print("If wallpaper inclusion is disabled, the theme contains colours only.")
+    print("Blur 0 and brightness 1.0 preserve the wallpaper's appearance.")
+    print()
 
-    print("\nCaelestia Telegram Theme configuration")
-    print("--------------------------------------")
-    print("Wallpaper processing")
-    print("  Enabled: bundle the current Caelestia wallpaper into the theme")
-    print("           archive and keep it in sync with wallpaper changes.")
-    print("  Disabled: theme contains colours only; Telegram keeps whatever")
-    print("            background you selected in its settings.")
-    print("  Tip: to bundle the wallpaper unmodified, enable processing and set")
-    print("       blur_radius=0, brightness=1.")
     background["enabled"] = ask_bool(
-        "Enable wallpaper blur and darkening?",
+        "Include the current Caelestia wallpaper in the theme?",
         background["enabled"],
     )
 
     if background["enabled"]:
+        print("\nWallpaper processing (press Enter to keep the current value):")
         background["blur_radius"] = ask_float(
-            "Blur radius (0-100)",
+            "Blur radius in pixels (0 = no blur, range 0–100)",
             float(background["blur_radius"]),
             0,
             100,
         )
-
         background["brightness"] = ask_float(
-            "Brightness multiplier (0-2; 1 = original)",
+            "Brightness multiplier (1 = unchanged, range 0–2)",
             float(background["brightness"]),
             0,
             2,
         )
 
-    CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
+    print("\nNew settings:")
+    print(f"  Include wallpaper: {'yes' if background['enabled'] else 'no'}")
+    if background["enabled"]:
+        print(f"  Blur radius:       {background['blur_radius']:g}")
+        print(f"  Brightness:        {background['brightness']:g}")
 
+    CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
     fd, temp_name = tempfile.mkstemp(
         prefix=CONFIG_FILE.name + ".",
         suffix=".tmp",
         dir=CONFIG_FILE.parent,
     )
-
     temp_path = Path(temp_name)
-
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as file:
             json.dump(config, file, indent=4, ensure_ascii=False)
             file.write("\n")
-
         os.replace(temp_path, CONFIG_FILE)
-
     finally:
         temp_path.unlink(missing_ok=True)
 
-    print(f"\nConfiguration saved to: {CONFIG_FILE}")
+    print(f"\nConfiguration saved: {CONFIG_FILE}")
 
-
-    # Rebuild theme with new configuration.
-    print("\nRebuilding theme...")
-    try:
-        trigger()
-        print("Theme updated successfully.")
-    except Exception as e:
-        print(f"\nWarning: Failed to update theme automatically. Run 'caelestia-telegram-theme trigger' manually.")
     if background["enabled"]:
         try:
             import PIL  # noqa: F401
         except ImportError:
             print(
-                "\nWarning: Pillow is not installed. "
-                "Install it with: sudo pacman -S python-pillow"
+                "\nPillow is not installed. Settings were saved, but the theme "
+                "cannot be rebuilt until Pillow is installed:"
             )
+            print("  sudo pacman -S python-pillow")
+            return
 
+    print("\nRequesting theme rebuild...")
+    try:
+        trigger()
+    except Exception as exc:
+        print(f"Could not start the rebuild service: {exc}")
+        print("You can retry with: caelestia-telegram-theme trigger")
+        return
 
+    print("Rebuild request sent to the user systemd service.")
+    print("Check progress with:")
+    print("  systemctl --user status caelestia-telegram-theme.service")
+    print("  journalctl --user -u caelestia-telegram-theme.service -e")
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
