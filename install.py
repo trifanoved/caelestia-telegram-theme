@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 
 HOME = Path.home()
 DATA = Path(os.environ.get("XDG_DATA_HOME", HOME / ".local/share"))
@@ -18,7 +19,6 @@ APP_DIR = DATA / "caelestia-telegram-theme"
 CLI_CONFIG = CONFIG / "caelestia/cli.json"
 LAUNCHER = HOME / ".local/bin/caelestia-telegram-theme"
 HOOK = str(LAUNCHER) + " trigger"
-TELEGRAM_BINARY = Path("/usr/bin/Telegram")
 PILLOW_PACKAGE = "python-pillow"
 
 
@@ -124,12 +124,12 @@ def install_unit() -> None:
     unit.parent.mkdir(parents=True, exist_ok=True)
     unit.write_text(
         "[Unit]\n"
-        "Description=Generate and apply the Caelestia Telegram Desktop theme\n"
+        "Description=Generate the Caelestia Telegram Desktop theme\n"
         "After=graphical-session.target\n"
         "\n"
         "[Service]\n"
         "Type=oneshot\n"
-        "ExecStart=%h/.local/bin/caelestia-telegram-theme update\n"
+        f'ExecStart=/bin/bash -c \'exec /usr/bin/python3 "{APP_DIR / "app.py"}" generate --mode "$${{CAELESTIA_MODE:-full}}"\'\n'
         "TimeoutStartSec=60\n"
         "Environment=PYTHONUNBUFFERED=1\n"
         "\n"
@@ -166,16 +166,16 @@ def merge_hooks() -> None:
 
 
 def main() -> int:
-    require("python3", "Install Python 3.")
+    require("python3", "Install Python 3.10 or newer.")
+    if sys.version_info < (3, 10):
+        raise SystemExit(
+            f"Python 3.10 or newer is required (found {sys.version.split()[0]})."
+        )
     require("systemctl", "Install systemd.")
     require("caelestia", "Make sure caelestia-cli is installed and available in PATH.")
 
-    if not TELEGRAM_BINARY.exists():
-        raise SystemExit(
-            "Could not find /usr/bin/Telegram. "
-            "Edit config.json after installation if your binary is elsewhere."
-        )
-
+    # Telegram is not needed to generate or hot-reload the theme file.
+    # The app auto-detects common binary names for the optional `update` command.
     pillow_ok = ensure_pillow()
 
     install_app()
@@ -193,7 +193,7 @@ def main() -> int:
     print("  2. In Telegram, import the generated current.tdesktop-theme once:")
     print("       Settings -> Chat Settings -> Choose from file")
     print("  3. Keep Telegram open; subsequent Caelestia palette/wallpaper changes")
-    print("     will regenerate the same file and restart Telegram automatically.")
+    print("     will regenerate the same file; Telegram reloads the theme automatically.")
 
     if not pillow_ok:
         print("\nWarning: Pillow is missing. The default configuration enables")

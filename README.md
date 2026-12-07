@@ -8,9 +8,11 @@ Automatically builds a Telegram Desktop `.tdesktop-theme` archive from the
 current Caelestia Material 3 palette and current wallpaper, and keeps
 Telegram in sync as the palette or wallpaper changes.
 
+
 ## Preview
 ![Screenshot 1: example with my wallpapers](images/screen1.png)
 ![Screenshot 2: example with my wallpapers](images/screen2.png)
+![Screenshot 3: example with my wallpapers](images/screen3.png)
 
 ## Features
 
@@ -19,9 +21,11 @@ Telegram in sync as the palette or wallpaper changes.
 - Bundles the current wallpaper into the theme archive (enabled by
   default), optionally blurred and darkened for readability.
 - Validates the archive before atomically replacing the previous one.
-- Restarts Telegram only when it's already running, waits for a clean exit
-  (no `SIGKILL`), and restores the Telegram window to its previous Hyprland
-  workspace.
+- Supports Telegram's automatic theme reload when the generated archive is
+  atomically replaced; no Telegram restart is needed for palette or wallpaper
+  changes.
+- Keeps an explicit `update` command for cases where a full Telegram restart
+  is desired, restoring its window to the previous Hyprland workspace.
 - Hooks into Caelestia's `wallpaper.postHook` and `theme.postHook` via a
   user systemd oneshot service, with debouncing to collapse bursts of events.
 - Provides an interactive `configure` command for wallpaper processing.
@@ -29,13 +33,15 @@ Telegram in sync as the palette or wallpaper changes.
 ## Requirements
 
 - CachyOS / Arch Linux with the Caelestia CLI available as `caelestia`
-- Telegram Desktop installed at `/usr/bin/Telegram`
-- Python 3
+- Python 3.10 or newer
 - systemd user session
+- Telegram Desktop (needed to view the theme; it is not required by the installer
+  or by theme generation itself). Hot reload was manually verified with version
+  `7.4.4-1.1`; this is a tested reference version, not a declared minimum.
 - **`python-pillow`** — required by the default configuration
   (`background.enabled=true`). The installer offers to install it via
   `pacman`. If you disable wallpaper processing later, Pillow is not needed.
-- Current wallpaper must be JPEG or PNG
+- Current wallpaper must be JPG, JPEG or PNG
 
 No other Python third-party packages are required.
 
@@ -50,7 +56,8 @@ chmod +x install.sh uninstall.sh
 
 The installer:
 
-- checks for `python3`, `systemctl`, `caelestia` and `/usr/bin/Telegram`;
+- checks for Python 3.10+, `systemctl` and `caelestia`; it does not require
+  Telegram's executable to be at a fixed path;
 - checks for Pillow and, if missing, offers to install `python-pillow` via
   `pacman` (needed because wallpaper processing is on by default);
 - copies the generator to `~/.local/share/caelestia-telegram-theme/`;
@@ -102,9 +109,12 @@ When enabled:
 2. `GaussianBlur(background.blur_radius)` is applied (`0`–`100`);
 3. `Brightness(background.brightness)` is applied (`0`–`2`, `1.0` =
    unchanged);
-4. the result is encoded as JPEG and bundled as `background.jpg`,
+4. if necessary, the image is first resized to stay below Telegram Desktop's
+   25 Mi-pixel background limit (the generator uses a 24 Mi-pixel safety
+   margin);
+5. the result is encoded as JPEG and bundled as `background.jpg`,
    iteratively downscaled and re-encoded until it fits under 4 MiB
-   (Telegram's archive limit is 5 MiB).
+   (the complete theme archive must stay below 5 MiB).
 
 Set `blur_radius=0` and `brightness=1` to bundle the **current wallpaper
 unmodified** — Telegram then shows exactly what Caelestia shows.
@@ -134,25 +144,44 @@ The service:
 1. reads `~/.local/state/caelestia/scheme.json`;
 2. gets the wallpaper from `caelestia shell wallpaper get`, falling back to
    `WALLPAPER_PATH` or legacy state files;
-3. processes the wallpaper if `background.enabled=true`;
-4. builds and validates the archive;
-5. if Telegram is already running, sends `SIGTERM`, waits up to
-   `restart_timeout_seconds`, then starts `telegram_binary` again and moves
-   the new window back to its previous Hyprland workspace.
+3. **auto-detects** whether colours changed by comparing the current scheme.json
+   MD5 checksum against a stored value (`~/.local/state/caelestia-telegram-theme/scheme.md5`):
+   - if the checksum **differs**, runs a **full** rebuild (colours + wallpaper);
+   - if the checksum is **unchanged**, runs a **bg-only** update (wallpaper only),
+     which skips colour generation and completes faster;
+4. processes the wallpaper if `background.enabled=true`;
+5. builds and validates the archive;
+6. atomically replaces the generated `.tdesktop-theme` archive.
 
-If Telegram is not running, the theme is generated but Telegram is not
-started. It deliberately does not use `SIGKILL` if Telegram does not exit
-cleanly.
+Telegram Desktop automatically reloads the imported theme when that file is
+replaced, so palette and wallpaper changes apply without restarting Telegram.
+If Telegram is not running, the theme is still generated and will be available
+when Telegram is opened.
+
+> **Note:** The systemd unit passes `${CAELESTIA_MODE:-full}` to the generator.
+> `trigger()` sets this environment variable dynamically based on the MD5 check,
+> so manual intervention is rarely needed. You can override it manually with
+> `systemctl --user set-environment CAELESTIA_MODE=bg-only` before triggering.
 
 ## Commands
 
 ```bash
-caelestia-telegram-theme generate   # Build theme without restarting Telegram
-caelestia-telegram-theme update     # Build theme and restart Telegram if running
+caelestia-telegram-theme generate   # Build/replace theme; Telegram hot-reloads it
+caelestia-telegram-theme generate --mode bg-only  # Only refresh wallpaper (keep existing colors)
+caelestia-telegram-theme update     # Build theme and explicitly restart Telegram if running
 caelestia-telegram-theme trigger    # Trigger the user systemd service
 caelestia-telegram-theme status     # Show output path and process status
 caelestia-telegram-theme configure  # Interactively edit config.json
 ```
+
+### Generation modes
+
+`generate` accepts `--mode full|bg-only`:
+
+- **`full`** (default) — regenerates the color palette from Caelestia's scheme *and* processes the wallpaper. Use this when colours or the background have changed.
+- **`bg-only`** — skips colour generation entirely; only re-processes and bundles the current wallpaper into the existing archive. Significantly faster because it avoids Material 3 palette computation.
+
+Example: after changing `background.blur_radius` or `brightness` in config but keeping the same Caelestia palette, run `generate --mode bg-only`.
 
 If `~/.local/bin` is not in `PATH`, use the full path.
 
@@ -227,10 +256,28 @@ suffix, preserving unrelated CLI configuration. It intentionally preserves:
 - This integration uses Caelestia CLI's documented `wallpaper.postHook` and
   `theme.postHook`; no Lua changes are required.
 - `hypr-user.lua` is left untouched.
-- If a custom Telegram binary is used, update `telegram_binary` in config.
-- Theme import is a one-time operation for the new archive path.
+- The optional `update` command restarts Telegram. The app searches common
+  executable names (`Telegram`, `telegram-desktop`,
+  `telegram-desktop-bin`, `telegram`) automatically. For a custom install,
+  set `telegram_binary` in config. The normal `generate` and hook-driven
+  hot-reload workflow does not need the Telegram executable path.
+- Theme import is a one-time operation for the generated archive path. Later
+  atomic replacements of that same file are picked up by Telegram automatically.
 - Wallpaper processing is on by default; install `python-pillow` or disable
   it with `configure` if you prefer not to use it.
+
+## Tests
+
+Run the standard-library test suite from the project root:
+
+```bash
+python3 -m unittest discover -s tests -v
+```
+
+The tests cover colour generation and validation, configured scheme checksums,
+Telegram executable discovery, archive generation, disabled wallpaper handling,
+and large-image compression. Pillow is installed by the CI workflow for the
+image-processing tests.
 
 ## License
 
