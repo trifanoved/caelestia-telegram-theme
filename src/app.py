@@ -32,6 +32,10 @@ DEFAULT_OUTPUT = DATA_DIR / "caelestia-telegram-theme/current.tdesktop-theme"
 LOG_FILE = APP_STATE / "manager.log"
 LOCK_FILE = APP_STATE / "trigger.lock"
 
+# Telegram Desktop rejects theme backgrounds larger than 25 Mi pixels.
+# Keep a small margin to avoid version/platform edge cases.
+MAX_WALLPAPER_PIXELS = 24 * 1024 * 1024
+
 
 def find_telegram_binary() -> str:
     """Find a common Telegram Desktop executable, with the original path as fallback."""
@@ -637,6 +641,32 @@ def process_wallpaper(
 
     with Image.open(wallpaper) as source:
         image = ImageOps.exif_transpose(source).convert("RGB")
+
+    # Telegram validates pixel area independently of the compressed file size.
+    # A small JPEG can still be rejected when its dimensions are too large.
+    pixel_count = image.width * image.height
+    if pixel_count > MAX_WALLPAPER_PIXELS:
+        scale = (MAX_WALLPAPER_PIXELS / pixel_count) ** 0.5
+        width = max(1, int(image.width * scale))
+        height = max(1, int(image.height * scale))
+        while width * height > MAX_WALLPAPER_PIXELS:
+            if width >= height:
+                width -= 1
+            else:
+                height -= 1
+
+        original_width, original_height = image.size
+        image = image.resize(
+            (width, height),
+            Image.Resampling.LANCZOS,
+        )
+        logging.info(
+            "Wallpaper resized for Telegram pixel limit: %dx%d -> %dx%d",
+            original_width,
+            original_height,
+            width,
+            height,
+        )
 
     if blur_radius > 0:
         image = image.filter(ImageFilter.GaussianBlur(radius=blur_radius))
