@@ -110,16 +110,14 @@ class ArchiveGenerationTests(unittest.TestCase):
 
             with (
                 mock.patch.object(app, "load_config", return_value=config),
-                mock.patch.object(app, "get_wallpaper", return_value=root / "wallpaper.png"),
-                mock.patch.object(
-                    app, "process_wallpaper", return_value=("background.jpg", None)
-                ),
+                mock.patch.object(app, "get_wallpaper") as get_wallpaper,
                 mock.patch.object(
                     app, "_save_scheme_md5", side_effect=saved_checksums.append
                 ),
             ):
                 result = app.generate()
 
+            get_wallpaper.assert_not_called()
             self.assertEqual(result, output_path)
             self.assertTrue(output_path.is_file())
             self.assertEqual(
@@ -160,6 +158,68 @@ class ArchiveGenerationTests(unittest.TestCase):
                 )
                 self.assertEqual(archive.read("background.jpg"), b"new-wallpaper")
                 self.assertIsNone(archive.testzip())
+
+    def test_disabled_background_rebuild_does_not_resolve_wallpaper(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            output_path = Path(directory) / "current.tdesktop-theme"
+            original_colors = "windowBg: #123456;\\n"
+            with zipfile.ZipFile(output_path, "w") as archive:
+                archive.writestr("colors.tdesktop-theme", original_colors)
+                archive.writestr("background.jpg", b"old-wallpaper")
+
+            config = {
+                "output_file": str(output_path),
+                "background": {"enabled": False},
+            }
+            with (
+                mock.patch.object(app, "load_config", return_value=config),
+                mock.patch.object(app, "get_wallpaper") as get_wallpaper,
+            ):
+                app.rebuild_background()
+
+            get_wallpaper.assert_not_called()
+            with zipfile.ZipFile(output_path) as archive:
+                self.assertEqual(archive.namelist(), ["colors.tdesktop-theme"])
+                self.assertEqual(
+                    archive.read("colors.tdesktop-theme").decode("utf-8"),
+                    original_colors,
+                )
+                self.assertIsNone(archive.testzip())
+
+
+class WallpaperCompressionTests(unittest.TestCase):
+    def test_disabled_processing_does_not_require_a_wallpaper_path(self) -> None:
+        self.assertEqual(
+            app.process_wallpaper(None, {"enabled": False}),
+            ("background.jpg", None),
+        )
+
+    def test_large_png_is_compressed_into_a_valid_jpeg(self) -> None:
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest("Pillow is not installed")
+
+        with tempfile.TemporaryDirectory() as directory:
+            source_path = Path(directory) / "large.jpg"
+            # A high-detail image exercises the quality/resize fallback without
+            # relying on an external fixture or a particular wallpaper.
+            image = Image.effect_noise((3000, 2000), 100).convert("RGB")
+            image.save(source_path, format="PNG")
+            self.assertGreater(source_path.stat().st_size, 4 * 1024 * 1024)
+
+            filename, data = app.process_wallpaper(
+                source_path,
+                {"enabled": True, "blur_radius": 0, "brightness": 1},
+            )
+
+            self.assertEqual(filename, "background.jpg")
+            self.assertIsNotNone(data)
+            self.assertLessEqual(len(data), 4 * 1024 * 1024)
+            with Image.open(__import__("io").BytesIO(data)) as result:
+                self.assertEqual(result.format, "JPEG")
+                self.assertGreater(result.width, 0)
+                self.assertGreater(result.height, 0)
 
 
 class TelegramBinaryDiscoveryTests(unittest.TestCase):
