@@ -590,14 +590,14 @@ def get_wallpaper() -> Path:
 
 
 def process_wallpaper(
-    wallpaper: Path,
+    wallpaper: Path | None,
     settings: dict,
 ) -> tuple[str, bytes | None]:
     """
     Process and compress the current wallpaper for Telegram.
 
-    Always exports JPEG to keep the theme archive small.
-    If processing is disabled, no wallpaper is added.
+    Always exports JPEG to keep the theme archive small. If processing is
+    disabled, no wallpaper is added and no source image is required.
     """
     enabled = settings.get("enabled", False)
 
@@ -607,9 +607,12 @@ def process_wallpaper(
     if not enabled:
         return "background.jpg", None
 
+    if wallpaper is None:
+        raise ValueError("A wallpaper path is required when background processing is enabled")
+
     if wallpaper.suffix.lower() not in {".jpg", ".jpeg", ".png"}:
         raise ValueError(
-            f"Telegram theme wallpaper must be JPEG or PNG; got {wallpaper.name}"
+            f"Telegram theme wallpaper must be JPG, JPEG or PNG; got {wallpaper.name}"
         )
 
     try:
@@ -636,36 +639,21 @@ def process_wallpaper(
         image = ImageOps.exif_transpose(source).convert("RGB")
 
     if blur_radius > 0:
-        image = image.filter(
-            ImageFilter.GaussianBlur(radius=blur_radius)
-        )
+        image = image.filter(ImageFilter.GaussianBlur(radius=blur_radius))
 
     if brightness != 1.0:
         image = ImageEnhance.Brightness(image).enhance(brightness)
 
-    # Keep the wallpaper below 4 MiB to leave room for the color file
-    # and ZIP metadata.
+    # Keep the wallpaper below 4 MiB to leave room for colors and ZIP metadata.
     target_size = 4 * 1024 * 1024
+    minimum_dimension = 480
+    qualities = range(90, 20, -5)
+    candidate = image
+    smallest_size = 0
 
-    qualities = (90, 85, 80, 75, 70, 65, 60, 55)
-    max_dimension = max(image.size)
-
-    for resize_step in range(12):
-        if resize_step == 0:
-            candidate = image
-        else:
-            scale = 0.85 ** resize_step
-            width = max(1, round(image.width * scale))
-            height = max(1, round(image.height * scale))
-
-            candidate = image.resize(
-                (width, height),
-                Image.Resampling.LANCZOS,
-            )
-
+    while True:
         for quality in qualities:
             buffer = io.BytesIO()
-
             candidate.save(
                 buffer,
                 format="JPEG",
@@ -673,29 +661,44 @@ def process_wallpaper(
                 optimize=True,
                 progressive=True,
             )
-
             image_data = buffer.getvalue()
+            smallest_size = len(image_data)
 
-            if len(image_data) <= target_size:
+            if smallest_size <= target_size:
                 logging.info(
                     "Processed wallpaper: %dx%d, quality=%d, "
                     "size=%.2f MiB, blur=%.1f, brightness=%.2f",
                     candidate.width,
                     candidate.height,
                     quality,
-                    len(image_data) / (1024 * 1024),
+                    smallest_size / (1024 * 1024),
                     blur_radius,
                     brightness,
                 )
-
                 return "background.jpg", image_data
 
-        if max(candidate.size) <= 800:
+        longest_side = max(candidate.size)
+        if longest_side <= minimum_dimension:
             break
 
+        scale = max(0.5, 0.85)
+        new_width = max(1, round(candidate.width * scale))
+        new_height = max(1, round(candidate.height * scale))
+
+        if max(new_width, new_height) < minimum_dimension:
+            ratio = minimum_dimension / longest_side
+            new_width = max(1, round(candidate.width * ratio))
+            new_height = max(1, round(candidate.height * ratio))
+
+        candidate = candidate.resize(
+            (new_width, new_height),
+            Image.Resampling.LANCZOS,
+        )
+
     raise RuntimeError(
-        "Unable to compress wallpaper below 4 MiB. "
-        f"Original dimensions: {image.width}x{image.height}"
+        "Unable to compress wallpaper below 4 MiB, even at the minimum "
+        f"resolution ({candidate.width}x{candidate.height}) and quality 25. "
+        f"Smallest result: {smallest_size / (1024 * 1024):.2f} MiB."
     )
 
 
@@ -747,9 +750,8 @@ def generate(mode: str = "full") -> Path:
     if not isinstance(scheme, dict):
         raise ValueError("scheme.json root must be a JSON object")
 
-    wallpaper = get_wallpaper()
-
     background_settings = config.get("background", {})
+    wallpaper = get_wallpaper() if background_settings.get("enabled", False) else None
     archive_wallpaper, processed_wallpaper = process_wallpaper(
         wallpaper,
         background_settings,
@@ -811,7 +813,7 @@ def generate(mode: str = "full") -> Path:
     logging.info(
         "Generated %s from scheme=%s flavour=%s mode=%s variant=%s wallpaper=%s",
         output_path, scheme.get("name"), scheme.get("flavour"),
-        scheme.get("mode"), scheme.get("variant"), wallpaper,
+        scheme.get("mode"), scheme.get("variant"), wallpaper or "disabled",
     )
     print(output_path)
 
@@ -838,8 +840,8 @@ def rebuild_background() -> Path:
             "Run `generate` or `update` first."
         )
 
-    wallpaper = get_wallpaper()
     background_settings = config.get("background", {})
+    wallpaper = get_wallpaper() if background_settings.get("enabled", False) else None
     archive_filename, processed_data = process_wallpaper(
         wallpaper, background_settings
     )
