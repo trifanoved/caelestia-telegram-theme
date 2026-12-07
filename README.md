@@ -41,7 +41,7 @@ Telegram in sync as the palette or wallpaper changes.
 - **`python-pillow`** — required by the default configuration
   (`background.enabled=true`). The installer offers to install it via
   `pacman`. If you disable wallpaper processing later, Pillow is not needed.
-- Current wallpaper must be JPEG or PNG
+- Current wallpaper must be JPG, JPEG or PNG
 
 No other Python third-party packages are required.
 
@@ -272,7 +272,9 @@ python3 -m unittest discover -s tests -v
 ```
 
 The tests cover colour generation and validation, configured scheme checksums,
-Telegram executable discovery, and archive generation.
+Telegram executable discovery, archive generation, disabled wallpaper handling,
+and large-image compression. Pillow is installed by the CI workflow for the
+image-processing tests.
 
 ## License
 
