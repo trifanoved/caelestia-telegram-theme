@@ -9,6 +9,8 @@ import json
 import logging
 import os
 from pathlib import Path
+import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -361,7 +363,11 @@ def restore_telegram_workspace(workspace: dict | None, timeout: int) -> bool:
 
 def restart_telegram() -> bool:
     config = load_config()
-    binary = Path(config["telegram_binary"]).expanduser()
+    # telegram_binary may be a plain path or a full command such as
+    # "flatpak run org.telegram.desktop" for sandboxed installs.
+    launch_command = shlex.split(config["telegram_binary"])
+    if not launch_command:
+        raise ValueError(f"telegram_binary is empty: {config['telegram_binary']!r}")
     timeout = int(config.get("restart_timeout_seconds", 20))
 
     pids = telegram_pids()
@@ -371,8 +377,11 @@ def restart_telegram() -> bool:
         print("Telegram is not running; theme generated, application not launched.")
         return False
 
-    if not binary.exists():
-        raise FileNotFoundError(f"Telegram executable not found: {binary}")
+    executable = Path(launch_command[0]).expanduser()
+    if not executable.exists() and not shutil.which(launch_command[0]):
+        raise FileNotFoundError(
+            f"Telegram executable not found: {launch_command[0]}"
+        )
 
     if not (os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY")):
         raise RuntimeError(
@@ -410,14 +419,14 @@ def restart_telegram() -> bool:
             "--no-block",
             "--collect",
             "--unit=caelestia-telegram-desktop",
-            str(binary),
+            *launch_command,
         ],
         check=True,
         capture_output=True,
         text=True,
     )
 
-    logging.info("Telegram relaunched using %s", binary)
+    logging.info("Telegram relaunched using %s", " ".join(launch_command))
 
     # Wait for its new window and restore the previous workspace.
     restored = restore_telegram_workspace(previous_workspace, timeout)

@@ -23,12 +23,35 @@ LOG_FILE = APP_STATE / "manager.log"
 LOCK_FILE = APP_STATE / "trigger.lock"
 
 
+# Standard install locations for sandboxed Telegram Desktop packages.
+SNAP_BINARY_PATHS = ("/snap/bin/telegram-desktop",)
+FLATPAK_APP_IDS = ("org.telegram.desktop",)
+
+
 def find_telegram_binary() -> str:
-    """Find a common Telegram Desktop executable, with the original path as fallback."""
+    """Find a Telegram Desktop launch command.
+
+    Native installs are found through PATH; Snap and Flatpak installs are
+    detected through their standard locations. The result is a command
+    string: a plain executable path, or "<flatpak> run <app-id>" for
+    Flatpak installs, which cannot be launched by path alone.
+    """
     for command in ("Telegram", "telegram-desktop", "telegram-desktop-bin", "telegram"):
         candidate = shutil.which(command)
         if candidate:
             return candidate
+
+    for path in SNAP_BINARY_PATHS:
+        if Path(path).exists():
+            return path
+
+    flatpak = shutil.which("flatpak")
+    if flatpak:
+        for root in (Path("/var/lib/flatpak/app"), DATA_DIR / "flatpak" / "app"):
+            for app_id in FLATPAK_APP_IDS:
+                if (root / app_id).exists():
+                    return f"{flatpak} run {app_id}"
+
     return "/usr/bin/Telegram"
 
 

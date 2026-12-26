@@ -539,8 +539,96 @@ class TelegramBinaryDiscoveryTests(unittest.TestCase):
             )
 
     def test_uses_legacy_fallback_when_not_found(self) -> None:
-        with mock.patch.object(config.shutil, "which", return_value=None):
+        with (
+            mock.patch.object(config.shutil, "which", return_value=None),
+            mock.patch.object(
+                Path, "exists", autospec=True, return_value=False
+            ),
+        ):
             self.assertEqual(config.find_telegram_binary(), "/usr/bin/Telegram")
+
+    def test_detects_snap_installation(self) -> None:
+        with (
+            mock.patch.object(config.shutil, "which", return_value=None),
+            mock.patch.object(
+                Path,
+                "exists",
+                autospec=True,
+                side_effect=lambda p: str(p) == "/snap/bin/telegram-desktop",
+            ),
+        ):
+            self.assertEqual(
+                config.find_telegram_binary(),
+                "/snap/bin/telegram-desktop",
+            )
+
+    def test_detects_flatpak_installation(self) -> None:
+        def which(command: str) -> str | None:
+            return "/usr/bin/flatpak" if command == "flatpak" else None
+
+        app_path = Path("/var/lib/flatpak/app/org.telegram.desktop")
+
+        with (
+            mock.patch.object(config.shutil, "which", side_effect=which),
+            mock.patch.object(
+                Path, "exists", autospec=True, side_effect=lambda p: p == app_path
+            ),
+        ):
+            self.assertEqual(
+                config.find_telegram_binary(),
+                "/usr/bin/flatpak run org.telegram.desktop",
+            )
+
+    def test_flatpak_without_telegram_app_falls_back(self) -> None:
+        def which(command: str) -> str | None:
+            return "/usr/bin/flatpak" if command == "flatpak" else None
+
+        with (
+            mock.patch.object(config.shutil, "which", side_effect=which),
+            mock.patch.object(
+                Path, "exists", autospec=True, return_value=False
+            ),
+        ):
+            self.assertEqual(config.find_telegram_binary(), "/usr/bin/Telegram")
+
+
+class RestartCommandTests(unittest.TestCase):
+    def test_restart_launches_the_full_configured_command(self) -> None:
+        cfg = {
+            "telegram_binary": "flatpak run org.telegram.desktop",
+            "restart_timeout_seconds": 5,
+        }
+        with (
+            mock.patch.object(app, "load_config", return_value=cfg),
+            mock.patch.object(app, "telegram_pids", side_effect=[[4242], []]),
+            mock.patch.object(app.os, "kill"),
+            mock.patch.object(app, "get_telegram_workspace", return_value=None),
+            mock.patch.object(app, "restore_telegram_workspace", return_value=False),
+            mock.patch.dict(app.os.environ, {"WAYLAND_DISPLAY": "wayland-0"}),
+            mock.patch.object(app.shutil, "which", return_value="/usr/bin/flatpak"),
+            mock.patch.object(app.subprocess, "run") as run,
+        ):
+            self.assertTrue(app.restart_telegram())
+
+        launches = [
+            call for call in run.call_args_list
+            if call.args and call.args[0] and call.args[0][0] == "systemd-run"
+        ]
+        self.assertEqual(len(launches), 1)
+        self.assertEqual(
+            launches[0].args[0][-3:],
+            ["flatpak", "run", "org.telegram.desktop"],
+        )
+
+    def test_restart_rejects_an_empty_binary(self) -> None:
+        with (
+            mock.patch.object(app, "load_config", return_value={
+                "telegram_binary": "   ",
+            }),
+            mock.patch.object(app, "telegram_pids", return_value=[4242]),
+        ):
+            with self.assertRaises(ValueError):
+                app.restart_telegram()
 
 
 INSTALLER_PATH = Path(__file__).resolve().parents[1] / "install.py"
