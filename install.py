@@ -5,10 +5,10 @@ from __future__ import annotations
 
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 HOME = Path.home()
 DATA = Path(os.environ.get("XDG_DATA_HOME", HOME / ".local/share"))
@@ -147,7 +147,9 @@ def merge_hooks() -> None:
         try:
             cli = json.loads(CLI_CONFIG.read_text(encoding="utf-8"))
         except json.JSONDecodeError as exc:
-            raise SystemExit(f"{CLI_CONFIG} contains invalid JSON: {exc}")
+            raise SystemExit(
+                f"{CLI_CONFIG} contains invalid JSON: {exc}"
+            ) from exc
         if not isinstance(cli, dict):
             raise SystemExit(f"{CLI_CONFIG} must contain a JSON object.")
     else:
@@ -170,7 +172,9 @@ def merge_hooks() -> None:
 
 def main() -> int:
     require("python3", "Install Python 3.10 or newer.")
-    if sys.version_info < (3, 10):
+    # Intentional runtime guard: keep the friendly message for old interpreters
+    # even though the project targets 3.10+.
+    if sys.version_info < (3, 10):  # noqa: UP036
         raise SystemExit(
             f"Python 3.10 or newer is required (found {sys.version.split()[0]})."
         )

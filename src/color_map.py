@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-
 # Retains the user's existing colour design while sourcing every value from
 # Caelestia's Material 3 scheme. Fallbacks are only used if a role is absent.
 COLOR_MAP = {
@@ -44,7 +43,7 @@ COLOR_MAP = {
     # Telegram emoji picker surfaces
     "emojiPanBg": ("surfaceContainer", "surfaceContainerLow"),
     "emojiPanCategories": ("surfaceContainerHigh", "surfaceContainer"),
-    
+
     "sideBarBadgeBg": ("primary", "surfaceTint"),
     "sideBarBadgeBgMuted": ("primary", "surfaceTint"),
     "sideBarBadgeFg": ("onPrimary", "onSurface"),

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 from __future__ import annotations
+
 import json
 import os
-from pathlib import Path
 import subprocess
+from pathlib import Path
 
 HOME = Path.home()
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config"))
@@ -61,6 +62,6 @@ def main() -> int:
         f"{CONFIG / 'caelestia-telegram-theme'}."
     )
     return 0
-    
+
 if __name__ == "__main__":
     raise SystemExit(main())

@@ -11,13 +11,13 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
-
 SRC_DIR = Path(__file__).resolve().parents[1] / "src"
 sys.path.insert(0, str(SRC_DIR))
 
 import color_map  # noqa: E402
 import config  # noqa: E402
 import state  # noqa: E402
+import wallpaper  # noqa: E402
 
 APP_PATH = SRC_DIR / "app.py"
 COLOR_MAP_PATH = SRC_DIR / "color_map.py"
@@ -30,7 +30,7 @@ SPEC.loader.exec_module(app)
 def complete_scheme() -> dict:
     roles = {
         role
-        for role_pair in app.COLOR_MAP.values()
+        for role_pair in color_map.COLOR_MAP.values()
         for role in role_pair
     }
     return {
@@ -54,7 +54,7 @@ class ColorMapTests(unittest.TestCase):
 
         keys = re.findall(r'^\s*"([^"]+)"\s*:', block, flags=re.MULTILINE)
         self.assertEqual(len(keys), len(set(keys)))
-        self.assertEqual(len(app.COLOR_MAP), len(keys))
+        self.assertEqual(len(color_map.COLOR_MAP), len(keys))
 
     def test_make_colors_emits_every_mapped_key(self) -> None:
         generated = app.make_colors(complete_scheme())
@@ -62,7 +62,7 @@ class ColorMapTests(unittest.TestCase):
             line for line in generated.splitlines()
             if line and not line.startswith("//")
         ]
-        self.assertEqual(len(color_lines), len(app.COLOR_MAP))
+        self.assertEqual(len(color_lines), len(color_map.COLOR_MAP))
         self.assertIn("boxTextFgGood: #123456;", generated)
 
     def test_make_colors_rejects_missing_fallback_roles(self) -> None:
@@ -95,11 +95,11 @@ class ColorMapTests(unittest.TestCase):
         for index, accent in enumerate(expected, start=1):
             with self.subTest(peer=index):
                 self.assertEqual(
-                    app.COLOR_MAP[f"historyPeer{index}NameFg"],
+                    color_map.COLOR_MAP[f"historyPeer{index}NameFg"],
                     (accent, "primary"),
                 )
                 self.assertEqual(
-                    app.COLOR_MAP[f"historyPeer{index}NameFgSelected"],
+                    color_map.COLOR_MAP[f"historyPeer{index}NameFgSelected"],
                     (accent, "primary"),
                 )
 
@@ -559,7 +559,7 @@ class WallpaperCompressionTests(unittest.TestCase):
             with Image.open(__import__("io").BytesIO(data)) as result:
                 self.assertLessEqual(
                     result.width * result.height,
-                    app.MAX_WALLPAPER_PIXELS,
+                    wallpaper.MAX_WALLPAPER_PIXELS,
                 )
                 self.assertLess(result.width, 7042)
                 self.assertLess(result.height, 4699)
@@ -595,7 +595,7 @@ class WallpaperCompressionTests(unittest.TestCase):
                 )
 
             self.assertEqual(len(recorded), 1)
-            scale = (app.MAX_WALLPAPER_PIXELS / (7042 * 4699)) ** 0.5
+            scale = (wallpaper.MAX_WALLPAPER_PIXELS / (7042 * 4699)) ** 0.5
             # The image was downscaled below Telegram's pixel limit, so the
             # blur radius must shrink by the same factor to keep its
             # intended strength instead of becoming relatively stronger.

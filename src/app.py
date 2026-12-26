@@ -5,10 +5,10 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import hashlib
 import json
 import logging
 import os
-from pathlib import Path
 import shlex
 import shutil
 import signal
@@ -17,9 +17,9 @@ import sys
 import tempfile
 import time
 import zipfile
-import hashlib
+from pathlib import Path
 
-from color_map import COLOR_MAP, make_colors
+from color_map import make_colors
 from config import (
     APP_STATE,
     CONFIG_FILE,
@@ -30,7 +30,6 @@ from config import (
 )
 from state import save_scheme_md5, scheme_md5, stored_scheme_md5
 from wallpaper import (
-    MAX_WALLPAPER_PIXELS,
     get_wallpaper,
     process_wallpaper,
 )

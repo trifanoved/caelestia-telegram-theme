@@ -1,0 +1,7 @@
+target-version = "py310"
+
+[lint]
+# Pinned rule set so upgrading ruff can't silently widen the enforced rules
+# (ruff's own defaults plus whitespace, import sorting, pyupgrade and
+# bugbear). E501/line length is intentionally not enforced.
+select = ["E4", "E7", "E9", "F", "W", "I", "UP", "B"]

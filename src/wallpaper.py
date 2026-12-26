@@ -11,11 +11,10 @@ from __future__ import annotations
 import io
 import logging
 import os
-from pathlib import Path
 import subprocess
+from pathlib import Path
 
 from config import STATE_DIR
-
 
 # Telegram Desktop rejects theme backgrounds larger than 25 Mi pixels.
 # Keep a small margin to avoid version/platform edge cases.
