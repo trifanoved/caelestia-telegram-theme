@@ -370,6 +370,39 @@ class WallpaperCompressionTests(unittest.TestCase):
                     places=2,
                 )
 
+    def test_blur_radius_scales_with_downsampling(self) -> None:
+        try:
+            from PIL import Image, ImageFilter
+        except ImportError:
+            self.skipTest("Pillow is not installed")
+
+        with tempfile.TemporaryDirectory() as directory:
+            source_path = Path(directory) / "huge.png"
+            Image.new("RGB", (7042, 4699), (32, 48, 64)).save(source_path)
+
+            recorded: list[float] = []
+            real_blur = ImageFilter.GaussianBlur
+
+            def capture_blur(radius: float):
+                recorded.append(radius)
+                return real_blur(radius)
+
+            with mock.patch.object(
+                ImageFilter, "GaussianBlur", side_effect=capture_blur
+            ):
+                app.process_wallpaper(
+                    source_path,
+                    {"enabled": True, "blur_radius": 20, "brightness": 1},
+                )
+
+            self.assertEqual(len(recorded), 1)
+            scale = (app.MAX_WALLPAPER_PIXELS / (7042 * 4699)) ** 0.5
+            # The image was downscaled below Telegram's pixel limit, so the
+            # blur radius must shrink by the same factor to keep its
+            # intended strength instead of becoming relatively stronger.
+            self.assertLess(recorded[0], 20)
+            self.assertAlmostEqual(recorded[0], 20 * scale, delta=0.05)
+
     def test_large_png_is_compressed_into_a_valid_jpeg(self) -> None:
         try:
             from PIL import Image

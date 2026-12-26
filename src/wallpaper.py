@@ -133,6 +133,10 @@ def process_wallpaper(
             (width, height),
             Image.Resampling.LANCZOS,
         )
+        # The blur radius is specified for the wallpaper as displayed; scale
+        # it by the same factor so the blur keeps its intended strength
+        # after downsampling.
+        blur_radius *= min(width / original_width, height / original_height)
         logging.info(
             "Wallpaper resized for Telegram pixel limit: %dx%d -> %dx%d",
             original_width,
