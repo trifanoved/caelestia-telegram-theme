@@ -430,6 +430,37 @@ def restart_telegram() -> bool:
     return True
 
 
+DEBOUNCE_SECONDS = 3.0
+
+
+def _schedule_debounced_trigger(delay: float) -> None:
+    """Re-run the trigger once the debounce window has passed.
+
+    A burst of Caelestia events can deliver the final wallpaper or scheme
+    state just after the debounce window closes. Scheduling a one-shot
+    systemd-run timer guarantees the last event is still processed instead
+    of being silently dropped.
+    """
+    command = [
+        "systemd-run", "--user", "--quiet",
+        f"--on-active={delay:.2f}",
+        "--", sys.executable, str(Path(__file__).resolve()), "trigger",
+    ]
+    try:
+        subprocess.run(
+            command,
+            check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except OSError:
+        logging.warning(
+            "Could not schedule a debounced re-check; "
+            "systemd-run failed to start.",
+            exc_info=True,
+        )
+
+
 def trigger() -> None:
     # Import the compositor/session environment into the user systemd manager,
     # because services do not automatically inherit the hook's environment.
@@ -455,8 +486,14 @@ def trigger() -> None:
             previous = float(previous_text) if previous_text else 0.0
         except ValueError:
             previous = 0.0
-        if now - previous < 3.0:
-            logging.info("Duplicate Caelestia hook suppressed (debounce).")
+        if now - previous < DEBOUNCE_SECONDS:
+            remaining = DEBOUNCE_SECONDS - (now - previous)
+            logging.info(
+                "Duplicate Caelestia hook suppressed (debounce); "
+                "re-checking in %.1f s.",
+                remaining,
+            )
+            _schedule_debounced_trigger(remaining)
             return
         lock.seek(0)
         lock.truncate()

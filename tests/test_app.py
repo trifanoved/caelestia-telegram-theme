@@ -4,6 +4,7 @@ import hashlib
 import importlib.util
 import sys
 import tempfile
+import time
 import unittest
 import zipfile
 from pathlib import Path
@@ -479,6 +480,48 @@ class WallpaperCompressionTests(unittest.TestCase):
                 self.assertEqual(result.format, "JPEG")
                 self.assertGreater(result.width, 0)
                 self.assertGreater(result.height, 0)
+
+
+class TriggerDebounceTests(unittest.TestCase):
+    def _run_trigger(self, directory: Path, lock_text: str) -> list:
+        lock_path = Path(directory) / "lock"
+        lock_path.write_text(lock_text, encoding="utf-8")
+        with (
+            mock.patch.object(app, "LOCK_FILE", lock_path),
+            mock.patch.object(app, "APP_STATE", Path(directory) / "state"),
+            mock.patch.object(app.subprocess, "run") as run,
+            mock.patch.object(app, "scheme_md5", return_value="abc123"),
+            mock.patch.object(app, "stored_scheme_md5", return_value="abc123"),
+        ):
+            app.trigger()
+        return [call.args[0] for call in run.call_args_list]
+
+    def test_suppressed_event_schedules_delayed_recheck(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            commands = self._run_trigger(Path(directory), str(time.time()))
+        retries = [cmd for cmd in commands if cmd and cmd[0] == "systemd-run"]
+        self.assertEqual(len(retries), 1)
+        self.assertTrue(
+            any(arg.startswith("--on-active=") for arg in retries[0]),
+            "retry must be scheduled with systemd-run --on-active",
+        )
+        self.assertEqual(retries[0][-1], "trigger")
+        # The service itself must not be started for a suppressed event.
+        self.assertFalse(
+            any("caelestia-telegram-theme.service" in cmd for cmd in commands)
+        )
+
+    def test_accepted_event_starts_service_without_retry(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            commands = self._run_trigger(Path(directory), "")
+        self.assertFalse(
+            any(cmd and cmd[0] == "systemd-run" for cmd in commands)
+        )
+        starts = [
+            cmd for cmd in commands
+            if "caelestia-telegram-theme.service" in cmd
+        ]
+        self.assertEqual(len(starts), 1)
 
 
 class TelegramBinaryDiscoveryTests(unittest.TestCase):
