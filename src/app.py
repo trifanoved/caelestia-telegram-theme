@@ -65,10 +65,19 @@ def generate(mode: str = "full") -> Path:
 
     background_settings = config.get("background", {})
     wallpaper = get_wallpaper() if background_settings.get("enabled", False) else None
-    archive_wallpaper, processed_wallpaper = process_wallpaper(
-        wallpaper,
-        background_settings,
-    )
+    try:
+        archive_wallpaper, processed_wallpaper = process_wallpaper(
+            wallpaper,
+            background_settings,
+        )
+    except Exception:
+        # Wallpaper processing can fail on corrupt files, missing decoders
+        # or resource limits. Degrade gracefully to a colors-only theme
+        # instead of blocking the whole generation.
+        logging.exception(
+            "Wallpaper processing failed; generating a colors-only theme"
+        )
+        archive_wallpaper, processed_wallpaper = None, None
 
     colors_text = make_colors(scheme)
     output_path.parent.mkdir(parents=True, exist_ok=True)

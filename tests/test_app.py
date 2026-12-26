@@ -178,6 +178,39 @@ class ArchiveGenerationTests(unittest.TestCase):
                 self.assertEqual(archive.namelist(), ["colors.tdesktop-theme"])
                 self.assertIsNone(archive.testzip())
 
+    def test_generate_degrades_to_colors_when_wallpaper_processing_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            scheme_path = root / "scheme.json"
+            scheme_path.write_bytes(
+                __import__("json").dumps(complete_scheme()).encode("utf-8")
+            )
+            output_path = root / "current.tdesktop-theme"
+            config = {
+                "scheme_file": str(scheme_path),
+                "output_file": str(output_path),
+                "background": {"enabled": True},
+            }
+
+            with (
+                mock.patch.object(app, "load_config", return_value=config),
+                mock.patch.object(
+                    app, "get_wallpaper", return_value=root / "wallpaper.png"
+                ),
+                mock.patch.object(
+                    app, "process_wallpaper",
+                    side_effect=RuntimeError("corrupt wallpaper"),
+                ),
+                mock.patch.object(app, "save_scheme_md5"),
+            ):
+                result = app.generate()
+
+            # Colors must still be generated when the wallpaper step fails.
+            self.assertEqual(result, output_path)
+            with zipfile.ZipFile(output_path) as archive:
+                self.assertEqual(archive.namelist(), ["colors.tdesktop-theme"])
+                self.assertIsNone(archive.testzip())
+
     def test_background_rebuild_preserves_colors_and_replaces_wallpaper(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
