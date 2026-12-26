@@ -13,6 +13,7 @@ from unittest import mock
 SRC_DIR = Path(__file__).resolve().parents[1] / "src"
 sys.path.insert(0, str(SRC_DIR))
 
+import color_map  # noqa: E402
 import config  # noqa: E402
 import state  # noqa: E402
 
@@ -74,6 +75,18 @@ class ColorMapTests(unittest.TestCase):
         scheme["colours"]["surfaceContainerLow"] = "not-a-colour"
         with self.assertRaisesRegex(ValueError, "Invalid HEX"):
             app.make_colors(scheme)
+
+    def test_normalize_color_drops_alpha_channel(self) -> None:
+        # Telegram theme files only support opaque #rrggbb values; an
+        # 8-digit RGBA hex from the scheme must not leak alpha into output.
+        self.assertEqual(color_map.normalize_color("#AABBCCDD", "primary"), "#aabbcc")
+        self.assertEqual(color_map.normalize_color("aabbccdd", "primary"), "#aabbcc")
+
+    def test_normalize_color_rejects_malformed_values(self) -> None:
+        for bad in (None, 42, "#abc", "#12345", "#1234567", "#gggggg"):
+            with self.subTest(value=bad):
+                with self.assertRaises(ValueError):
+                    color_map.normalize_color(bad, "primary")
 
 
 class SchemeChecksumTests(unittest.TestCase):

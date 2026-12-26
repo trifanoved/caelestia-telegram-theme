@@ -455,15 +455,19 @@ COLOR_MAP = {
     "mediaviewPipPlaybackInactive": ("surfaceContainerHighest", "surfaceContainerHigh"),
     "mediaviewTransparentBg": ("surfaceContainerHigh", "surfaceContainer"),
     "mediaviewTransparentFg": ("onSurfaceVariant", "subtext1"),
-
 }
 
 
 def normalize_color(value: object, role: str) -> str:
+    """Normalise a Caelestia colour to the opaque 6-digit HEX form Telegram expects."""
     if not isinstance(value, str):
         raise ValueError(f"Missing or invalid Caelestia colour: {role}")
     value = value.strip().lstrip("#")
-    if len(value) not in (6, 8) or any(c not in "0123456789abcdefABCDEF" for c in value):
+    if len(value) == 8 and all(c in "0123456789abcdefABCDEF" for c in value):
+        # Telegram theme files only support opaque RGB colours. Drop the
+        # alpha channel instead of emitting an invalid #rrggbbaa value.
+        value = value[:6]
+    if len(value) != 6 or any(c not in "0123456789abcdefABCDEF" for c in value):
         raise ValueError(f"Invalid HEX colour for {role}: {value!r}")
     return "#" + value.lower()
 
