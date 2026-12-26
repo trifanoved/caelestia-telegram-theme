@@ -238,6 +238,79 @@ class StatusLinesTests(unittest.TestCase):
             )
 
 
+class ConfigureFlagTests(unittest.TestCase):
+    def _base_config(self, *, enabled: bool = True) -> dict:
+        return {
+            "scheme_file": "/tmp/scheme.json",
+            "output_file": "/tmp/out.tdesktop-theme",
+            "telegram_binary": "telegram-desktop",
+            "restart_timeout_seconds": 30.0,
+            "background": {
+                "enabled": enabled,
+                "blur_radius": 6.7,
+                "brightness": 0.67,
+            },
+        }
+
+    def _run_configure(self, root: Path, config: dict, **kwargs) -> tuple[dict, mock.Mock]:
+        config_file = root / "config.json"
+        with (
+            mock.patch.object(app, "load_config", return_value=config),
+            mock.patch.object(app, "CONFIG_FILE", config_file),
+            mock.patch.object(app, "trigger") as trigger,
+            mock.patch("builtins.input", side_effect=AssertionError("interactive prompt")),
+        ):
+            app.configure(**kwargs)
+        return json.loads(config_file.read_text(encoding="utf-8")), trigger
+
+    def test_wallpaper_flag_disables_wallpaper_and_skips_rebuild(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            saved, trigger = self._run_configure(
+                root, self._base_config(), wallpaper=False, rebuild=False
+            )
+            self.assertFalse(saved["background"]["enabled"])
+            self.assertEqual(saved["background"]["blur_radius"], 6.7)
+            trigger.assert_not_called()
+
+    def test_blur_and_brightness_flags_are_saved(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            saved, _ = self._run_configure(
+                root, self._base_config(), blur=12.5, brightness=0.4, rebuild=False
+            )
+            self.assertTrue(saved["background"]["enabled"])
+            self.assertEqual(saved["background"]["blur_radius"], 12.5)
+            self.assertEqual(saved["background"]["brightness"], 0.4)
+
+    def test_processing_flags_ignored_when_wallpaper_disabled(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            saved, _ = self._run_configure(
+                root,
+                self._base_config(),
+                wallpaper=False,
+                blur=50,
+                brightness=1.5,
+                rebuild=False,
+            )
+            self.assertFalse(saved["background"]["enabled"])
+            self.assertEqual(saved["background"]["blur_radius"], 6.7)
+            self.assertEqual(saved["background"]["brightness"], 0.67)
+
+    def test_out_of_range_values_are_rejected(self) -> None:
+        cases = [{"blur": 200}, {"blur": -1}, {"brightness": 3}, {"brightness": -0.5}]
+        for kwargs in cases:
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaises(ValueError):
+                    app.configure(**kwargs)
+
+    def test_flags_request_rebuild_by_default(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            _, trigger = self._run_configure(root, self._base_config(), wallpaper=False)
+            trigger.assert_called_once()
+
 class ConfigValidationTests(unittest.TestCase):
     def _load(self, directory: Path, payload: dict) -> dict:
         path = directory / "config.json"

@@ -598,10 +598,28 @@ def status_lines() -> list[str]:
     ]
 
 
-def configure() -> None:
-    """Interactively configure wallpaper inclusion and processing."""
+def configure(
+    wallpaper: bool | None = None,
+    blur: float | None = None,
+    brightness: float | None = None,
+    rebuild: bool = True,
+) -> None:
+    """Configure wallpaper inclusion and processing.
+
+    When any of the keyword arguments is given, the change is applied
+    non-interactively and saved; otherwise the user is asked interactively.
+    ``rebuild=False`` skips the theme-rebuild request.
+    """
+    if blur is not None and not 0 <= blur <= 100:
+        raise ValueError(f"Blur radius must be between 0 and 100, got {blur:g}")
+    if brightness is not None and not 0 <= brightness <= 2:
+        raise ValueError(f"Brightness must be between 0 and 2, got {brightness:g}")
+
     config = load_config()
     background = config["background"]
+    non_interactive = (
+        wallpaper is not None or blur is not None or brightness is not None
+    )
 
     def ask_bool(prompt: str, current: bool) -> bool:
         default = "Y/n" if current else "y/N"
@@ -634,36 +652,45 @@ def configure() -> None:
                 return value
             print(f"Enter a value between {minimum:g} and {maximum:g}.")
 
-    print("\nCaelestia Telegram Theme — wallpaper settings")
-    print("==============================================")
-    print("Current settings:")
-    print(f"  Include wallpaper: {'yes' if background['enabled'] else 'no'}")
-    print(f"  Blur radius:       {background['blur_radius']:g}")
-    print(f"  Brightness:        {background['brightness']:g}")
-    print()
-    print("If wallpaper inclusion is disabled, the theme contains colours only.")
-    print("Blur 0 and brightness 1.0 preserve the wallpaper's appearance.")
-    print()
+    if non_interactive:
+        if wallpaper is not None:
+            background["enabled"] = wallpaper
+        if background["enabled"]:
+            if blur is not None:
+                background["blur_radius"] = blur
+            if brightness is not None:
+                background["brightness"] = brightness
+    else:
+        print("\nCaelestia Telegram Theme — wallpaper settings")
+        print("==============================================")
+        print("Current settings:")
+        print(f"  Include wallpaper: {'yes' if background['enabled'] else 'no'}")
+        print(f"  Blur radius:       {background['blur_radius']:g}")
+        print(f"  Brightness:        {background['brightness']:g}")
+        print()
+        print("If wallpaper inclusion is disabled, the theme contains colours only.")
+        print("Blur 0 and brightness 1.0 preserve the wallpaper's appearance.")
+        print()
 
-    background["enabled"] = ask_bool(
-        "Include the current Caelestia wallpaper in the theme?",
-        background["enabled"],
-    )
+        background["enabled"] = ask_bool(
+            "Include the current Caelestia wallpaper in the theme?",
+            background["enabled"],
+        )
 
-    if background["enabled"]:
-        print("\nWallpaper processing (press Enter to keep the current value):")
-        background["blur_radius"] = ask_float(
-            "Blur radius in pixels (0 = no blur, range 0–100)",
-            float(background["blur_radius"]),
-            0,
-            100,
-        )
-        background["brightness"] = ask_float(
-            "Brightness multiplier (1 = unchanged, range 0–2)",
-            float(background["brightness"]),
-            0,
-            2,
-        )
+        if background["enabled"]:
+            print("\nWallpaper processing (press Enter to keep the current value):")
+            background["blur_radius"] = ask_float(
+                "Blur radius in pixels (0 = no blur, range 0–100)",
+                float(background["blur_radius"]),
+                0,
+                100,
+            )
+            background["brightness"] = ask_float(
+                "Brightness multiplier (1 = unchanged, range 0–2)",
+                float(background["brightness"]),
+                0,
+                2,
+            )
 
     print("\nNew settings:")
     print(f"  Include wallpaper: {'yes' if background['enabled'] else 'no'}")
@@ -688,6 +715,11 @@ def configure() -> None:
 
     print(f"\nConfiguration saved: {CONFIG_FILE}")
 
+    if not rebuild:
+        print("\nRebuild skipped (--no-rebuild).")
+        print("Apply the new settings later with: caelestia-telegram-theme trigger")
+        return
+
     if background["enabled"]:
         try:
             import PIL  # noqa: F401
@@ -711,11 +743,13 @@ def configure() -> None:
     print("Check progress with:")
     print("  systemctl --user status caelestia-telegram-theme.service")
     print("  journalctl --user -u caelestia-telegram-theme.service -e")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-    "action",
-    choices=("generate", "update", "trigger", "status", "configure"),
+        "action",
+        choices=("generate", "update", "trigger", "status", "configure"),
     )
     parser.add_argument(
         "--mode",
@@ -723,6 +757,38 @@ def main() -> int:
         default="full",
         help="Generation mode: 'full' regenerates colors + wallpaper; "
              "'bg-only' only refreshes the wallpaper inside the current archive (default: full)",
+    )
+    parser.add_argument(
+        "--wallpaper",
+        dest="wallpaper",
+        action="store_true",
+        default=None,
+        help="configure: include the wallpaper in the theme (non-interactive)",
+    )
+    parser.add_argument(
+        "--no-wallpaper",
+        dest="wallpaper",
+        action="store_false",
+        help="configure: exclude the wallpaper (non-interactive)",
+    )
+    parser.add_argument(
+        "--blur",
+        type=float,
+        default=None,
+        metavar="0-100",
+        help="configure: blur radius in pixels (0 = no blur; non-interactive)",
+    )
+    parser.add_argument(
+        "--brightness",
+        type=float,
+        default=None,
+        metavar="0-2",
+        help="configure: brightness multiplier (1 = unchanged; non-interactive)",
+    )
+    parser.add_argument(
+        "--no-rebuild",
+        action="store_true",
+        help="configure: save the settings without requesting a rebuild",
     )
     args = parser.parse_args()
     setup_logging()
@@ -738,7 +804,12 @@ def main() -> int:
             for line in status_lines():
                 print(line)
         elif args.action == "configure":
-            configure()
+            configure(
+                wallpaper=args.wallpaper,
+                blur=args.blur,
+                brightness=args.brightness,
+                rebuild=not args.no_rebuild,
+            )
         return 0
     except Exception as exc:
         logging.exception("Action %s failed: %s", args.action, exc)
