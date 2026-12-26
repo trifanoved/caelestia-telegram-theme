@@ -18,6 +18,8 @@ Telegram in sync as the palette or wallpaper changes.
 
 - Maps Caelestia's Material 3 roles to Telegram Desktop colour keys
   (dialogs, sidebar, messages, menu, notifications, scrollbars, …).
+- Gives each chat-list peer (dialogs 1–8) its own accent colour derived
+  from the scheme, so conversations stay distinguishable.
 - Bundles the current wallpaper into the theme archive (enabled by
   default), optionally blurred and darkened for readability.
 - Validates the archive before atomically replacing the previous one.
@@ -28,7 +30,9 @@ Telegram in sync as the palette or wallpaper changes.
   is desired, restoring its window to the previous Hyprland workspace.
 - Hooks into Caelestia's `wallpaper.postHook` and `theme.postHook` via a
   user systemd oneshot service, with debouncing to collapse bursts of events.
-- Provides an interactive `configure` command for wallpaper processing.
+- Provides an interactive `configure` command for wallpaper processing,
+  plus non-interactive flags (`--wallpaper`, `--blur`, `--brightness`,
+  `--no-rebuild`) for scripting.
 
 ## Requirements
 
@@ -41,7 +45,7 @@ Telegram in sync as the palette or wallpaper changes.
 - **`python-pillow`** — required by the default configuration
   (`background.enabled=true`). The installer offers to install it via
   `pacman`. If you disable wallpaper processing later, Pillow is not needed.
-- Current wallpaper must be JPG, JPEG or PNG
+- Current wallpaper must be JPG, JPEG, PNG, WebP, AVIF, BMP or TIFF
 
 No other Python third-party packages are required.
 
@@ -57,16 +61,18 @@ chmod +x install.sh uninstall.sh
 The installer:
 
 - checks for Python 3.10+, `systemctl` and `caelestia`; it does not require
-  Telegram's executable to be at a fixed path;
+  Telegram's executable to be at a fixed path — native, Snap and Flatpak
+  installs are all detected;
 - checks for Pillow and, if missing, offers to install `python-pillow` via
   `pacman` (needed because wallpaper processing is on by default);
-- copies the generator to `~/.local/share/caelestia-telegram-theme/`;
+- copies the generator (all modules from `src/`) to
+  `~/.local/share/caelestia-telegram-theme/`;
 - installs a launcher in `~/.local/bin/`;
 - installs a user systemd oneshot service;
 - merges hooks into `~/.config/caelestia/cli.json` without replacing
   unrelated settings;
 - does **not** create `~/.config/caelestia-telegram-theme/config.json` —
-  defaults live in `src/app.py`, and the file only appears when you run
+  defaults live in `src/config.py`, and the file only appears when you run
   `caelestia-telegram-theme configure`;
 - does not edit `hypr-user.lua`.
 
@@ -132,6 +138,14 @@ caelestia-telegram-theme configure
 The command asks for `enabled`, and when enabled also for `blur_radius` and
 `brightness`, and warns if Pillow is missing.
 
+For scripts, the same settings can be applied non-interactively; passing any
+of these flags skips the prompts:
+
+```bash
+caelestia-telegram-theme configure --no-wallpaper --no-rebuild
+caelestia-telegram-theme configure --wallpaper --blur 8 --brightness 0.8
+```
+
 ## Automatic updates
 
 The installer adds the same hook to both `wallpaper.postHook` and
@@ -170,8 +184,10 @@ caelestia-telegram-theme generate   # Build/replace theme; Telegram hot-reloads 
 caelestia-telegram-theme generate --mode bg-only  # Only refresh wallpaper (keep existing colors)
 caelestia-telegram-theme update     # Build theme and explicitly restart Telegram if running
 caelestia-telegram-theme trigger    # Trigger the user systemd service
-caelestia-telegram-theme status     # Show output path and process status
-caelestia-telegram-theme configure  # Interactively edit config.json
+caelestia-telegram-theme status     # Output path, Telegram process, scheme & checksum state
+caelestia-telegram-theme configure  # Interactively edit config.json (or use flags:
+                                    #   --wallpaper / --no-wallpaper, --blur, --brightness,
+                                    #   --no-rebuild)
 ```
 
 ### Generation modes
@@ -233,7 +249,7 @@ Example (equals the built-in defaults):
 - `restart_timeout_seconds` — how long to wait for Telegram to exit before
   aborting (no `SIGKILL`).
 
-Missing keys fall back to internal defaults (defined in `src/app.py`).
+Missing keys fall back to internal defaults (defined in `src/config.py`).
 Missing Caelestia colour roles use explicit fallback roles; if no fallback
 is available, generation fails without replacing the previous working
 archive.
@@ -258,8 +274,10 @@ suffix, preserving unrelated CLI configuration. It intentionally preserves:
 - `hypr-user.lua` is left untouched.
 - The optional `update` command restarts Telegram. The app searches common
   executable names (`Telegram`, `telegram-desktop`,
-  `telegram-desktop-bin`, `telegram`) automatically. For a custom install,
-  set `telegram_binary` in config. The normal `generate` and hook-driven
+  `telegram-desktop-bin`, `telegram`) automatically, and also detects Snap
+  (`/snap/bin/telegram-desktop`) and Flatpak (`org.telegram.desktop`,
+  launched via `flatpak run`) installs. For a custom install, set
+  `telegram_binary` in config. The normal `generate` and hook-driven
   hot-reload workflow does not need the Telegram executable path.
 - Theme import is a one-time operation for the generated archive path. Later
   atomic replacements of that same file are picked up by Telegram automatically.
@@ -274,9 +292,12 @@ Run the standard-library test suite from the project root:
 python3 -m unittest discover -s tests -v
 ```
 
-The tests cover colour generation and validation, configured scheme checksums,
-Telegram executable discovery, archive generation, disabled wallpaper handling,
-and large-image compression. Pillow is installed by the CI workflow for the
+The tests cover colour generation and validation, peer accent colours,
+configured scheme checksums, Telegram executable discovery (including Snap
+and Flatpak), archive generation, disabled wallpaper handling, oversized
+image compression, trigger debouncing and `configure` flags. CI runs the
+suite on Python 3.10 and 3.12 and gates merges with `ruff check` (see
+`ruff.toml`). Pillow is installed by the CI workflow for the
 image-processing tests.
 
 ## License
