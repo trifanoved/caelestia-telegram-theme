@@ -50,8 +50,9 @@ def main() -> int:
     (HOME / ".local/bin/caelestia-telegram-theme").unlink(missing_ok=True)
 
     app_dir = DATA / "caelestia-telegram-theme"
-    app_file = app_dir / "app.py"
-    app_file.unlink(missing_ok=True)
+    # Remove every installed module; the generated theme itself is preserved.
+    for module in app_dir.glob("*.py"):
+        module.unlink(missing_ok=True)
     # Preserve the generated theme: Telegram may still refer to it.
     print("Uninstalled service, launcher and Caelestia hooks.")
     print(

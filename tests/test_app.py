@@ -303,6 +303,32 @@ class InstallerUnitTests(unittest.TestCase):
             self.assertIn("generate --mode", unit)
             self.assertNotIn("caelestia-telegram-theme update", unit)
 
+    def test_install_app_copies_every_module(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source_dir = root / "src"
+            source_dir.mkdir()
+            for name in ("app.py", "color_map.py", "config.py", "state.py", "wallpaper.py"):
+                (source_dir / name).write_text("# module\n", encoding="utf-8")
+            app_dir = root / "app"
+
+            with (
+                mock.patch.object(installer, "PROJECT", root),
+                mock.patch.object(installer, "APP_DIR", app_dir),
+            ):
+                installer.install_app()
+
+            self.assertEqual(
+                sorted(p.name for p in app_dir.iterdir()),
+                ["app.py", "color_map.py", "config.py", "state.py", "wallpaper.py"],
+            )
+            self.assertEqual(
+                (app_dir / "app.py").stat().st_mode & 0o777, 0o755
+            )
+            self.assertEqual(
+                (app_dir / "config.py").stat().st_mode & 0o777, 0o644
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

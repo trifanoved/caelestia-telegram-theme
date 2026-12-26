@@ -97,16 +97,19 @@ def ensure_pillow() -> bool:
 
 
 def install_app() -> None:
-    source = PROJECT / "src/app.py"
-    if not source.is_file():
+    source_dir = PROJECT / "src"
+    if not (source_dir / "app.py").is_file():
         raise SystemExit(
-            f"Could not find {source}. Run install.py from the project root."
+            f"Could not find {source_dir / 'app.py'}. "
+            "Run install.py from the project root."
         )
 
     APP_DIR.mkdir(parents=True, exist_ok=True)
-    target = APP_DIR / "app.py"
-    shutil.copy2(source, target)
-    target.chmod(0o755)
+    for source in sorted(source_dir.glob("*.py")):
+        target = APP_DIR / source.name
+        shutil.copy2(source, target)
+        # Only the entry point needs to be executable; helper modules do not.
+        target.chmod(0o755 if source.name == "app.py" else 0o644)
 
 
 def install_launcher() -> None:
