@@ -32,6 +32,20 @@ def find_telegram_binary() -> str:
     return "/usr/bin/Telegram"
 
 
+def _validated_number(
+    value: object, name: str, minimum: float, maximum: float
+) -> float:
+    """Validate a JSON number against a range, rejecting booleans."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{name} must be a number, got {value!r}")
+    number = float(value)
+    if not minimum <= number <= maximum:
+        raise ValueError(
+            f"{name} must be between {minimum:g} and {maximum:g}, got {number:g}"
+        )
+    return number
+
+
 def load_config() -> dict:
     defaults = {
         "scheme_file": str(SCHEME_FILE),
@@ -57,6 +71,30 @@ def load_config() -> dict:
 
         defaults.update(user)
         defaults["background"].update(user_background)
+
+        # Validate the merged config so a typo in config.json fails loudly
+        # here instead of causing confusing errors deep inside a rebuild.
+        for key in ("scheme_file", "output_file", "telegram_binary"):
+            value = defaults[key]
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{key!r} must be a non-empty string, got {value!r}")
+
+        defaults["restart_timeout_seconds"] = _validated_number(
+            defaults["restart_timeout_seconds"], "restart_timeout_seconds", 1, 3600
+        )
+
+        background = defaults["background"]
+        if not isinstance(background.get("enabled"), bool):
+            raise ValueError(
+                f"'background.enabled' must be a boolean, "
+                f"got {background.get('enabled')!r}"
+            )
+        background["blur_radius"] = _validated_number(
+            background.get("blur_radius"), "background.blur_radius", 0, 100
+        )
+        background["brightness"] = _validated_number(
+            background.get("brightness"), "background.brightness", 0, 2
+        )
 
     except FileNotFoundError:
         pass

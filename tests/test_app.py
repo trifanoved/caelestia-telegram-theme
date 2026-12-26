@@ -112,6 +112,69 @@ class SchemeChecksumTests(unittest.TestCase):
                 self.assertIsNone(state.scheme_md5())
 
 
+class ConfigValidationTests(unittest.TestCase):
+    def _load(self, directory: Path, payload: dict) -> dict:
+        path = directory / "config.json"
+        path.write_text(__import__("json").dumps(payload), encoding="utf-8")
+        with mock.patch.object(config, "CONFIG_FILE", path):
+            return config.load_config()
+
+    def test_valid_config_is_accepted_and_numbers_normalised(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            cfg = self._load(
+                Path(directory),
+                {
+                    "scheme_file": "/tmp/scheme.json",
+                    "output_file": "/tmp/out.tdesktop-theme",
+                    "telegram_binary": "/usr/bin/Telegram",
+                    "restart_timeout_seconds": 30,
+                    "background": {"enabled": False, "blur_radius": 0, "brightness": 1},
+                },
+            )
+            self.assertEqual(cfg["restart_timeout_seconds"], 30.0)
+            self.assertEqual(cfg["background"]["blur_radius"], 0.0)
+            self.assertEqual(cfg["background"]["brightness"], 1.0)
+            self.assertFalse(cfg["background"]["enabled"])
+
+    def test_invalid_types_are_rejected(self) -> None:
+        cases = [
+            {"scheme_file": 42},
+            {"output_file": ""},
+            {"telegram_binary": None},
+            {"restart_timeout_seconds": "30"},
+            {"restart_timeout_seconds": True},
+            {"background": {"enabled": "yes"}},
+            {"background": {"blur_radius": "12"}},
+            {"background": {"brightness": None}},
+        ]
+        for payload in cases:
+            with self.subTest(payload=payload):
+                with tempfile.TemporaryDirectory() as directory:
+                    with self.assertRaises(ValueError):
+                        self._load(Path(directory), payload)
+
+    def test_out_of_range_values_are_rejected(self) -> None:
+        cases = [
+            {"restart_timeout_seconds": 0},
+            {"background": {"blur_radius": 200}},
+            {"background": {"brightness": 3}},
+            {"background": {"brightness": -0.5}},
+        ]
+        for payload in cases:
+            with self.subTest(payload=payload):
+                with tempfile.TemporaryDirectory() as directory:
+                    with self.assertRaises(ValueError):
+                        self._load(Path(directory), payload)
+
+    def test_missing_config_file_falls_back_to_defaults(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            missing = Path(directory) / "absent.json"
+            with mock.patch.object(config, "CONFIG_FILE", missing):
+                cfg = config.load_config()
+            self.assertTrue(cfg["background"]["enabled"])
+            self.assertEqual(cfg["background"]["blur_radius"], 12.0)
+
+
 class ArchiveGenerationTests(unittest.TestCase):
     def test_generate_writes_archive_and_saves_exact_scheme_checksum(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
