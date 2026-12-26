@@ -40,15 +40,23 @@ def generate(mode: str = "full") -> Path:
     Args:
         mode: ``"full"`` regenerates colors + wallpaper;
               ``"bg-only"`` re-uses existing colors and only refreshes the
-              wallpaper inside the current archive.
+              wallpaper inside the current archive (falls back to a full
+              generation when the archive does not exist yet).
     """
     config = load_config()
     scheme_path = Path(config["scheme_file"]).expanduser()
     output_path = Path(config["output_file"]).expanduser()
 
     if mode == "bg-only":
-        return rebuild_background()
-
+        if output_path.exists():
+            return rebuild_background()
+        # The archive does not exist yet (first run after a fresh install or
+        # after the theme file was deleted): fall back to a full generation
+        # instead of failing.
+        logging.warning(
+            "Theme archive %s does not exist yet; generating a full theme instead",
+            output_path,
+        )
 
     scheme_data = scheme_path.read_bytes()
     scheme = json.loads(scheme_data)

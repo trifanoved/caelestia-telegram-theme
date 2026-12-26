@@ -149,6 +149,35 @@ class ArchiveGenerationTests(unittest.TestCase):
                 self.assertEqual(archive.namelist(), ["colors.tdesktop-theme"])
                 self.assertIsNone(archive.testzip())
 
+    def test_bg_only_generate_falls_back_to_full_when_archive_is_missing(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            scheme_path = root / "scheme.json"
+            scheme_path.write_bytes(
+                __import__("json").dumps(complete_scheme()).encode("utf-8")
+            )
+            output_path = root / "current.tdesktop-theme"
+            config = {
+                "scheme_file": str(scheme_path),
+                "output_file": str(output_path),
+                "background": {"enabled": False},
+            }
+
+            with (
+                mock.patch.object(app, "load_config", return_value=config),
+                mock.patch.object(app, "get_wallpaper") as get_wallpaper,
+                mock.patch.object(app, "save_scheme_md5"),
+            ):
+                result = app.generate(mode="bg-only")
+
+            # No exception: the missing archive triggers a full generation.
+            self.assertEqual(result, output_path)
+            self.assertTrue(output_path.is_file())
+            get_wallpaper.assert_not_called()
+            with zipfile.ZipFile(output_path) as archive:
+                self.assertEqual(archive.namelist(), ["colors.tdesktop-theme"])
+                self.assertIsNone(archive.testzip())
+
     def test_background_rebuild_preserves_colors_and_replaces_wallpaper(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
