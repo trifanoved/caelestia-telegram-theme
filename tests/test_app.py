@@ -13,6 +13,8 @@ from unittest import mock
 SRC_DIR = Path(__file__).resolve().parents[1] / "src"
 sys.path.insert(0, str(SRC_DIR))
 
+import config  # noqa: E402
+
 APP_PATH = SRC_DIR / "app.py"
 COLOR_MAP_PATH = SRC_DIR / "color_map.py"
 SPEC = importlib.util.spec_from_file_location("caelestia_telegram_theme_app", APP_PATH)
@@ -265,15 +267,15 @@ class TelegramBinaryDiscoveryTests(unittest.TestCase):
                 "telegram-desktop": "/usr/bin/telegram-desktop",
             }.get(command)
 
-        with mock.patch.object(app.shutil, "which", side_effect=which):
+        with mock.patch.object(config.shutil, "which", side_effect=which):
             self.assertEqual(
-                app.find_telegram_binary(),
+                config.find_telegram_binary(),
                 "/usr/bin/telegram-desktop",
             )
 
     def test_uses_legacy_fallback_when_not_found(self) -> None:
-        with mock.patch.object(app.shutil, "which", return_value=None):
-            self.assertEqual(app.find_telegram_binary(), "/usr/bin/Telegram")
+        with mock.patch.object(config.shutil, "which", return_value=None):
+            self.assertEqual(config.find_telegram_binary(), "/usr/bin/Telegram")
 
 
 INSTALLER_PATH = Path(__file__).resolve().parents[1] / "install.py"
