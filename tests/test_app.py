@@ -89,6 +89,55 @@ class ColorMapTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     color_map.normalize_color(bad, "primary")
 
+    def test_peer_name_colors_use_eight_distinct_accents(self) -> None:
+        expected = ("blue", "mauve", "green", "peach", "red", "sky", "teal", "lavender")
+        for index, accent in enumerate(expected, start=1):
+            with self.subTest(peer=index):
+                self.assertEqual(
+                    app.COLOR_MAP[f"historyPeer{index}NameFg"],
+                    (accent, "primary"),
+                )
+                self.assertEqual(
+                    app.COLOR_MAP[f"historyPeer{index}NameFgSelected"],
+                    (accent, "primary"),
+                )
+
+    def test_peer_names_get_distinct_colors_when_accents_differ(self) -> None:
+        scheme = complete_scheme()
+        scheme["colours"].update(
+            {
+                "blue": "#8aadf4",
+                "mauve": "#c6a0f6",
+                "green": "#a6da95",
+                "peach": "#f5a97f",
+                "red": "#ed8796",
+                "sky": "#91d7e3",
+                "teal": "#8bd5ca",
+                "lavender": "#b4befe",
+            }
+        )
+        generated = app.make_colors(scheme)
+        name_colors = {
+            line.split(":")[0]: line.split(": ")[1]
+            for line in generated.splitlines()
+            if line.startswith("historyPeer")
+            and line.endswith(";")
+            and "NameFg:" in line
+            and "Selected" not in line
+        }
+        self.assertEqual(len(name_colors), 8)
+        self.assertEqual(len(set(name_colors.values())), 8)
+
+    def test_peer_names_fall_back_to_primary_without_accents(self) -> None:
+        scheme = complete_scheme()
+        for accent in (
+            "blue", "mauve", "green", "peach", "red", "sky", "teal", "lavender",
+        ):
+            scheme["colours"].pop(accent, None)
+        generated = app.make_colors(scheme)
+        self.assertIn("historyPeer1NameFg: #123456;", generated)
+        self.assertIn("historyPeer8NameFgSelected: #123456;", generated)
+
 
 class SchemeChecksumTests(unittest.TestCase):
     def test_checksum_uses_configured_scheme_file(self) -> None:
