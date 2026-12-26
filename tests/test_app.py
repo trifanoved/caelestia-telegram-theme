@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import json
 import sys
 import tempfile
 import time
@@ -160,6 +161,81 @@ class SchemeChecksumTests(unittest.TestCase):
                 state, "load_config", return_value={"scheme_file": str(scheme_path)}
             ):
                 self.assertIsNone(state.scheme_md5())
+
+
+class StatusLinesTests(unittest.TestCase):
+    def _config(self, directory: Path, *, enabled: bool = True) -> dict:
+        return {
+            "scheme_file": str(directory / "scheme.json"),
+            "output_file": str(directory / "current.tdesktop-theme"),
+            "telegram_binary": "telegram-desktop",
+            "background": {
+                "enabled": enabled,
+                "blur_radius": 6.7,
+                "brightness": 0.67,
+            },
+        }
+
+    def _lines(self, cfg: dict, *, pids=None, current="abc123", stored="abc123") -> list[str]:
+        with (
+            mock.patch.object(app, "load_config", return_value=cfg),
+            mock.patch.object(app, "telegram_pids", return_value=pids),
+            mock.patch.object(app, "scheme_md5", return_value=current),
+            mock.patch.object(app, "stored_scheme_md5", return_value=stored),
+        ):
+            return app.status_lines()
+
+    def test_status_reports_scheme_and_uptodate_checksum(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            scheme = {
+                "name": "dynamic",
+                "flavour": "default",
+                "mode": "dark",
+                "variant": "tonalspot",
+            }
+            (root / "scheme.json").write_text(json.dumps(scheme), encoding="utf-8")
+            lines = self._lines(self._config(root), pids=[4242])
+            joined = "\n".join(lines)
+            self.assertIn("Telegram running: yes (4242)", joined)
+            self.assertIn("Telegram binary: telegram-desktop", joined)
+            self.assertIn("Wallpaper: bundled (blur=6.7, brightness=0.67)", joined)
+            self.assertIn("Scheme: dynamic (default, dark, tonalspot)", joined)
+            self.assertIn("Scheme checksum: up to date", joined)
+            self.assertIn("not generated yet", joined)
+            self.assertTrue(any(line.startswith("Output: ") for line in lines))
+
+    def test_status_flags_changed_checksum(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "scheme.json").write_text(
+                json.dumps({"name": "n", "flavour": "f", "mode": "m", "variant": "v"}),
+                encoding="utf-8",
+            )
+            lines = self._lines(self._config(root), current="abc123", stored="999999")
+            self.assertIn("Scheme checksum: changed since the last generation", "\n".join(lines))
+
+    def test_status_handles_missing_scheme_and_disabled_wallpaper(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            lines = self._lines(
+                self._config(root, enabled=False), pids=None, current=None, stored=None
+            )
+            joined = "\n".join(lines)
+            self.assertIn("Scheme: scheme file not found", joined)
+            self.assertIn("Scheme checksum: scheme file not found", joined)
+            self.assertIn("Wallpaper: not bundled", joined)
+            self.assertIn("Telegram running: no", joined)
+
+    def test_status_reports_stored_checksum_missing(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "scheme.json").write_text("{}", encoding="utf-8")
+            lines = self._lines(self._config(root), stored=None)
+            self.assertIn(
+                "Scheme checksum: not stored yet (theme never generated)",
+                "\n".join(lines),
+            )
 
 
 class ConfigValidationTests(unittest.TestCase):

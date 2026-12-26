@@ -534,6 +534,70 @@ def trigger() -> None:
     )
 
 
+def _scheme_description(cfg: dict) -> str:
+    """Describe the active Caelestia scheme for the status output."""
+    scheme_path = Path(cfg["scheme_file"]).expanduser()
+    try:
+        scheme = json.loads(scheme_path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return "scheme file not found"
+    except (OSError, json.JSONDecodeError) as exc:
+        return f"scheme file unreadable: {exc}"
+    name = scheme.get("name", "unknown")
+    flavour = scheme.get("flavour", "?")
+    mode = scheme.get("mode", "?")
+    variant = scheme.get("variant", "?")
+    return f"{name} ({flavour}, {mode}, {variant})"
+
+
+def _scheme_checksum_state() -> str:
+    """Compare the current scheme checksum against the last generation."""
+    current = scheme_md5()
+    if current is None:
+        return "scheme file not found"
+    stored = stored_scheme_md5()
+    if stored is None:
+        return "not stored yet (theme never generated)"
+    if current == stored:
+        return "up to date"
+    return "changed since the last generation"
+
+
+def status_lines() -> list[str]:
+    """Collect the lines printed by the ``status`` action."""
+    cfg = load_config()
+    background = cfg.get("background", {})
+    if background.get("enabled"):
+        wallpaper_mode = (
+            f"bundled (blur={background.get('blur_radius')}, "
+            f"brightness={background.get('brightness')})"
+        )
+    else:
+        wallpaper_mode = "not bundled (Telegram keeps its own)"
+
+    output_path = Path(cfg["output_file"]).expanduser()
+    try:
+        built = time.strftime(
+            "%Y-%m-%d %H:%M:%S", time.localtime(output_path.stat().st_mtime)
+        )
+        output = f"{output_path} (last built {built})"
+    except FileNotFoundError:
+        output = f"{output_path} (not generated yet)"
+
+    pids = telegram_pids()
+    running = "yes (" + ", ".join(str(pid) for pid in pids) + ")" if pids else "no"
+
+    return [
+        f"Output: {output}",
+        f"Telegram running: {running}",
+        f"Telegram binary: {cfg['telegram_binary']}",
+        f"Wallpaper: {wallpaper_mode}",
+        f"Scheme: {_scheme_description(cfg)}",
+        f"Scheme checksum: {_scheme_checksum_state()}",
+        f"Log: {LOG_FILE}",
+    ]
+
+
 def configure() -> None:
     """Interactively configure wallpaper inclusion and processing."""
     config = load_config()
@@ -671,19 +735,8 @@ def main() -> int:
         elif args.action == "trigger":
             trigger()
         elif args.action == "status":
-            cfg = load_config()
-            bg = cfg.get("background", {})
-            if bg.get("enabled"):
-                wallpaper_mode = (
-                    f"bundled (blur={bg.get('blur_radius')}, "
-                    f"brightness={bg.get('brightness')})"
-                )
-            else:
-                wallpaper_mode = "not bundled (Telegram keeps its own)"
-            print(f"Output: {cfg['output_file']}")
-            print(f"Telegram running: {'yes' if telegram_pids() else 'no'}")
-            print(f"Log: {LOG_FILE}")
-            print(f"Wallpaper: {wallpaper_mode}")
+            for line in status_lines():
+                print(line)
         elif args.action == "configure":
             configure()
         return 0
