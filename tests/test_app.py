@@ -403,6 +403,56 @@ class WallpaperCompressionTests(unittest.TestCase):
             self.assertLess(recorded[0], 20)
             self.assertAlmostEqual(recorded[0], 20 * scale, delta=0.05)
 
+    def test_additional_wallpaper_formats_are_accepted(self) -> None:
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest("Pillow is not installed")
+
+        candidates = (
+            (".webp", "WEBP"),
+            (".bmp", "BMP"),
+            (".tiff", "TIFF"),
+            (".avif", "AVIF"),
+        )
+        encodable = []
+        for suffix, fmt in candidates:
+            try:
+                Image.new("RGB", (8, 8), (1, 2, 3)).save(
+                    __import__("io").BytesIO(), format=fmt
+                )
+            except Exception:
+                continue  # Encoder unavailable in this Pillow build.
+            encodable.append((suffix, fmt))
+
+        self.assertTrue(encodable, "no extra wallpaper format encoders available")
+
+        with tempfile.TemporaryDirectory() as directory:
+            for suffix, fmt in encodable:
+                with self.subTest(fmt=fmt):
+                    source = Path(directory) / f"wallpaper{suffix}"
+                    Image.new("RGB", (64, 64), (10, 20, 30)).save(
+                        source, format=fmt
+                    )
+                    filename, data = app.process_wallpaper(
+                        source,
+                        {"enabled": True, "blur_radius": 0, "brightness": 1},
+                    )
+                    self.assertEqual(filename, "background.jpg")
+                    self.assertIsNotNone(data)
+                    with Image.open(__import__("io").BytesIO(data)) as result:
+                        self.assertEqual(result.format, "JPEG")
+
+    def test_unsupported_wallpaper_suffix_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "wallpaper.gif"
+            source.write_bytes(b"not-an-image")
+            with self.assertRaisesRegex(ValueError, "must be one of"):
+                app.process_wallpaper(
+                    source,
+                    {"enabled": True, "blur_radius": 0, "brightness": 1},
+                )
+
     def test_large_png_is_compressed_into_a_valid_jpeg(self) -> None:
         try:
             from PIL import Image

@@ -21,6 +21,11 @@ from config import STATE_DIR
 # Keep a small margin to avoid version/platform edge cases.
 MAX_WALLPAPER_PIXELS = 24 * 1024 * 1024
 
+# Source image formats Pillow can decode; the output is always JPEG.
+SUPPORTED_WALLPAPER_SUFFIXES = {
+    ".jpg", ".jpeg", ".png", ".webp", ".avif", ".bmp", ".tif", ".tiff",
+}
+
 
 def get_wallpaper() -> Path:
     # Query Caelestia first: systemd's imported environment can retain an older
@@ -87,9 +92,11 @@ def process_wallpaper(
     if wallpaper is None:
         raise ValueError("A wallpaper path is required when background processing is enabled")
 
-    if wallpaper.suffix.lower() not in {".jpg", ".jpeg", ".png"}:
+    if wallpaper.suffix.lower() not in SUPPORTED_WALLPAPER_SUFFIXES:
         raise ValueError(
-            f"Telegram theme wallpaper must be JPG, JPEG or PNG; got {wallpaper.name}"
+            "Telegram theme wallpaper must be one of: "
+            + ", ".join(sorted(SUPPORTED_WALLPAPER_SUFFIXES))
+            + f"; got {wallpaper.name}"
         )
 
     try:
