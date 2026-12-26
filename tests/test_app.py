@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import sys
 import tempfile
 import unittest
 import zipfile
@@ -9,7 +10,11 @@ from pathlib import Path
 from unittest import mock
 
 
-APP_PATH = Path(__file__).resolve().parents[1] / "src" / "app.py"
+SRC_DIR = Path(__file__).resolve().parents[1] / "src"
+sys.path.insert(0, str(SRC_DIR))
+
+APP_PATH = SRC_DIR / "app.py"
+COLOR_MAP_PATH = SRC_DIR / "color_map.py"
 SPEC = importlib.util.spec_from_file_location("caelestia_telegram_theme_app", APP_PATH)
 assert SPEC is not None and SPEC.loader is not None
 app = importlib.util.module_from_spec(SPEC)
@@ -35,7 +40,7 @@ class ColorMapTests(unittest.TestCase):
     def test_color_map_has_no_duplicate_keys(self) -> None:
         # Python dicts discard duplicate literals at import time, so inspect
         # the source as well as the loaded mapping.
-        source = APP_PATH.read_text(encoding="utf-8")
+        source = COLOR_MAP_PATH.read_text(encoding="utf-8")
         start = source.index("COLOR_MAP = {")
         end = source.index("\n}", start)
         block = source[start:end]
