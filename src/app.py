@@ -26,6 +26,7 @@ from config import (
     load_config,
     setup_logging,
 )
+from state import save_scheme_md5, scheme_md5, stored_scheme_md5
 from wallpaper import (
     MAX_WALLPAPER_PIXELS,
     get_wallpaper,
@@ -124,7 +125,7 @@ def generate(mode: str = "full") -> Path:
     # Persist the checksum of the exact scheme data used for this generation.
     # If scheme.json changes while generation is running, the next trigger
     # will detect the newer contents and perform another full rebuild.
-    _save_scheme_md5(hashlib.md5(scheme_data).hexdigest())
+    save_scheme_md5(hashlib.md5(scheme_data).hexdigest())
 
     return output_path
 
@@ -412,29 +413,6 @@ def restart_telegram() -> bool:
     return True
 
 
-def _scheme_md5() -> str | None:
-    """Return the configured Caelestia scheme checksum, or None if missing."""
-    scheme_path = Path(load_config()["scheme_file"]).expanduser()
-    try:
-        return hashlib.md5(scheme_path.read_bytes()).hexdigest()
-    except FileNotFoundError:
-        return None
-
-
-def _stored_scheme_md5() -> str | None:
-    """Read the last known scheme MD5 from app_state, or None."""
-    try:
-        return (APP_STATE / "scheme.md5").read_text(encoding="utf-8").strip()
-    except FileNotFoundError:
-        return None
-
-
-def _save_scheme_md5(md5: str) -> None:
-    """Persist the scheme.json MD5 after a full generate."""
-    APP_STATE.mkdir(parents=True, exist_ok=True)
-    (APP_STATE / "scheme.md5").write_text(md5, encoding="utf-8")
-
-
 def trigger() -> None:
     # Import the compositor/session environment into the user systemd manager,
     # because services do not automatically inherit the hook's environment.
@@ -470,8 +448,8 @@ def trigger() -> None:
 
     # Auto-detect whether colors changed by comparing scheme.json MD5
     # against the last stored snapshot.
-    current_md5 = _scheme_md5()
-    stored_md5 = _stored_scheme_md5()
+    current_md5 = scheme_md5()
+    stored_md5 = stored_scheme_md5()
 
     if current_md5 is None:
         mode = "full"

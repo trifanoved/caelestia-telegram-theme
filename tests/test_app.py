@@ -14,6 +14,7 @@ SRC_DIR = Path(__file__).resolve().parents[1] / "src"
 sys.path.insert(0, str(SRC_DIR))
 
 import config  # noqa: E402
+import state  # noqa: E402
 
 APP_PATH = SRC_DIR / "app.py"
 COLOR_MAP_PATH = SRC_DIR / "color_map.py"
@@ -82,10 +83,10 @@ class SchemeChecksumTests(unittest.TestCase):
             contents = b'{"colours":{"primary":"#123456"}}'
             scheme_path.write_bytes(contents)
             with mock.patch.object(
-                app, "load_config", return_value={"scheme_file": str(scheme_path)}
+                state, "load_config", return_value={"scheme_file": str(scheme_path)}
             ):
                 self.assertEqual(
-                    app._scheme_md5(),
+                    state.scheme_md5(),
                     hashlib.md5(contents).hexdigest(),
                 )
 
@@ -93,9 +94,9 @@ class SchemeChecksumTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             scheme_path = Path(directory) / "missing.json"
             with mock.patch.object(
-                app, "load_config", return_value={"scheme_file": str(scheme_path)}
+                state, "load_config", return_value={"scheme_file": str(scheme_path)}
             ):
-                self.assertIsNone(app._scheme_md5())
+                self.assertIsNone(state.scheme_md5())
 
 
 class ArchiveGenerationTests(unittest.TestCase):
@@ -119,7 +120,7 @@ class ArchiveGenerationTests(unittest.TestCase):
                 mock.patch.object(app, "load_config", return_value=config),
                 mock.patch.object(app, "get_wallpaper") as get_wallpaper,
                 mock.patch.object(
-                    app, "_save_scheme_md5", side_effect=saved_checksums.append
+                    app, "save_scheme_md5", side_effect=saved_checksums.append
                 ),
             ):
                 result = app.generate()
