@@ -18,9 +18,12 @@ Telegram in sync as the palette or wallpaper changes.
 
 - Maps Caelestia's Material 3 roles to Telegram Desktop colour keys
   (dialogs, sidebar, messages, menu, notifications, scrollbars, …).
-- Gives each chat-list peer (dialogs 1–8) its own accent colour derived
-  from the scheme, so conversations stay distinguishable (see
-  [Peer accent colours](#peer-accent-colours)).
+- Derives Telegram's eight accent colours from the scheme, so group member
+  names, quote/reply accents and the colour-picker samples follow the
+  palette (see [Peer accent colours](#peer-accent-colours)).
+- Keeps the message-selection overlay semi-transparent (Telegram reads
+  8-digit `RRGGBBAA` colours), so selected photos stay recognisable under
+  the highlight.
 - Bundles the current wallpaper into the theme archive (enabled by
   default), optionally blurred and darkened for readability.
 - Validates the archive before atomically replacing the previous one.
@@ -181,10 +184,19 @@ when Telegram is opened.
 
 Rapid successive events (for example, a wallpaper crossfade or a burst of
 palette changes) are **debounced**: each event pushes the restart deadline
-forward, but at most one restart is pending at a time, and it always runs
-with the latest state. The debounce window is 3 seconds and is coordinated
-through a short-lived `systemd-run` timer unit, so no polling processes are
-left behind.
+forward in a small state file, but at most one restart is pending at a
+time, and it always runs with the latest state. The debounce window is 3
+seconds and is coordinated through a short-lived `systemd-run` timer unit
+(`--on-active=3` with an explicit `AccuracySec=100ms`, so the fire time
+does not drift into systemd's default one-minute accuracy window). The
+unit is named `caelestia-telegram-debounce-<pid>-<timestamp-ms>` and is
+reaped by `--collect` once finished, so no polling processes are left
+behind.
+
+If scheduling or starting the worker fails, the failure is logged and the
+event is not lost: the worker re-arms itself a bounded number of times
+(2 retries, 2 s apart) and then gives up with a clear diagnostic. A newer
+deadline recorded by a later event is never overwritten by the worker.
 
 > **Note:** The systemd unit passes `${CAELESTIA_MODE:-full}` to the generator.
 > `trigger()` sets this environment variable dynamically based on the MD5 check,
@@ -198,7 +210,8 @@ caelestia-telegram-theme generate   # Build/replace theme; Telegram hot-reloads 
 caelestia-telegram-theme generate --mode bg-only  # Only refresh wallpaper (keep existing colors)
 caelestia-telegram-theme update     # Build theme and explicitly restart Telegram if running
 caelestia-telegram-theme trigger    # Trigger the user systemd service
-caelestia-telegram-theme status     # Output path, Telegram process, scheme & checksum state
+caelestia-telegram-theme status     # Output path, Telegram process, actual archive wallpaper
+                                    #   state, scheme & checksum state
 caelestia-telegram-theme configure  # Interactively edit config.json (or use flags:
                                     #   --wallpaper / --no-wallpaper, --blur, --brightness,
                                     #   --no-rebuild)
@@ -226,6 +239,35 @@ Service status:
 ```bash
 systemctl --user status caelestia-telegram-theme.service
 journalctl --user -u caelestia-telegram-theme.service -e
+```
+
+Pending debounce timers (transient units, reaped after they fire):
+
+```bash
+systemctl --user list-units 'caelestia-telegram-debounce-*' --all
+```
+
+### `status` diagnostics
+
+The `Wallpaper:` line in `status` describes what the archive **actually**
+contains, not what the configuration wants. It distinguishes seven states:
+
+- wallpaper bundled, matching the config (shows the active blur/brightness);
+- wallpaper enabled in config but missing from the archive (the last
+  generation may have failed — check the log);
+- wallpaper disabled and absent (Telegram keeps its own background);
+- wallpaper disabled but still present in the archive (stale; regenerate);
+- archive not generated yet;
+- archive corrupted (not a valid ZIP, or a damaged member);
+- archive invalid (missing `colors.tdesktop-theme`).
+
+`status` only ever reads the archive — it never repairs it and never
+raises a traceback on a broken file. If a wallpaper generation failed,
+check the log and regenerate:
+
+```bash
+tail -n 50 ~/.local/state/caelestia-telegram-theme/manager.log
+caelestia-telegram-theme generate
 ```
 
 ## Configuration
@@ -325,13 +367,15 @@ Run the standard-library test suite from the project root:
 python3 -m unittest discover -s tests -v
 ```
 
-The tests cover colour generation and validation, peer accent colours,
-configured scheme checksums, Telegram executable discovery (including Snap
-and Flatpak), archive generation, disabled wallpaper handling, oversized
-image compression, trigger debouncing and `configure` flags. CI runs the
-suite on Python 3.10 and 3.12 and gates merges with `ruff check` (see
-`ruff.toml`). Pillow is installed by the CI workflow for the
-image-processing tests.
+The suite contains 79 tests covering colour generation and validation,
+peer accent colours, the semi-transparent selection overlay, configured
+scheme checksums, Telegram executable discovery (including Snap and
+Flatpak), archive generation, disabled wallpaper handling, oversized image
+compression, trigger debouncing, `status` archive diagnostics, an
+end-to-end generation with a real oversized wallpaper, and `configure`
+flags. CI runs the suite on Python 3.10 and 3.12 and gates merges with
+`ruff check` (see `ruff.toml`). Pillow is installed by the CI workflow for
+the image-processing tests.
 
 ## License
 
