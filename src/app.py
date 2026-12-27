@@ -34,6 +34,47 @@ from wallpaper import (
     process_wallpaper,
 )
 
+# Telegram theme archive size limit: 5 MiB.
+MAX_ARCHIVE_SIZE = 5 * 1024 * 1024
+
+
+def _validate_theme_archive(
+    archive_path: Path, wallpaper_name: str | None
+) -> None:
+    """Validate a freshly written theme archive before it replaces a working one.
+
+    Checks ZIP integrity, the presence of ``colors.tdesktop-theme``, whether
+    the wallpaper file is present exactly as required by the background
+    settings (``wallpaper_name`` is ``None`` when the wallpaper is disabled),
+    and the 5 MiB Telegram size limit.  Raises ``RuntimeError`` on the first
+    problem; callers are responsible for removing the temporary file, which
+    leaves the previous archive untouched.
+    """
+    with zipfile.ZipFile(archive_path, "r") as archive:
+        bad = archive.testzip()
+        if bad:
+            raise RuntimeError(f"Generated archive failed validation: {bad}")
+
+        names = set(archive.namelist())
+
+        if "colors.tdesktop-theme" not in names:
+            raise RuntimeError(
+                "Generated archive is missing colors.tdesktop-theme"
+            )
+
+        if wallpaper_name is not None and wallpaper_name not in names:
+            raise RuntimeError("Generated archive is missing its wallpaper")
+
+        if wallpaper_name is None and "background.jpg" in names:
+            raise RuntimeError("Wallpaper should not be present when disabled")
+
+    archive_size = archive_path.stat().st_size
+    if archive_size > MAX_ARCHIVE_SIZE:
+        raise RuntimeError(
+            f"Generated theme is too large: {archive_size / (1024 * 1024):.2f} MiB "
+            f"(limit: {MAX_ARCHIVE_SIZE / (1024 * 1024):.2f} MiB)"
+        )
+
 
 def generate(mode: str = "full") -> Path:
     """Generate the Caelestia Telegram theme archive.
@@ -106,31 +147,10 @@ def generate(mode: str = "full") -> Path:
                 archive.writestr(archive_wallpaper, processed_wallpaper)
 
         # Validate archive before replacing the previously working theme.
-        with zipfile.ZipFile(temp_path, "r") as archive:
-            bad = archive.testzip()
-            if bad:
-                raise RuntimeError(f"Generated archive failed validation: {bad}")
-
-            names = set(archive.namelist())
-
-            if "colors.tdesktop-theme" not in names:
-                raise RuntimeError("Generated archive is missing colors.tdesktop-theme")
-
-            if processed_wallpaper is not None and archive_wallpaper not in names:
-                raise RuntimeError("Generated archive is missing its wallpaper")
-
-            if processed_wallpaper is None and archive_wallpaper in names:
-                raise RuntimeError("Wallpaper should not be present when disabled")
-
-        # Telegram theme archive size limit: 5 MiB.
-        max_archive_size = 5 * 1024 * 1024
-        archive_size = temp_path.stat().st_size
-
-        if archive_size > max_archive_size:
-            raise RuntimeError(
-                f"Generated theme is too large: {archive_size / (1024 * 1024):.2f} MiB "
-                f"(limit: {max_archive_size / (1024 * 1024):.2f} MiB)"
-            )
+        _validate_theme_archive(
+            temp_path,
+            archive_wallpaper if processed_wallpaper is not None else None,
+        )
         os.replace(temp_path, output_path)
 
     finally:
@@ -217,10 +237,10 @@ def rebuild_background() -> Path:
                     pass
 
         # Validate before replacing.
-        with zipfile.ZipFile(temp_path, "r") as archive:
-            bad = archive.testzip()
-            if bad:
-                raise RuntimeError(f"Rebuilt archive failed validation: {bad}")
+        _validate_theme_archive(
+            temp_path,
+            archive_filename if processed_data is not None else None,
+        )
 
         os.replace(temp_path, output_path)
 

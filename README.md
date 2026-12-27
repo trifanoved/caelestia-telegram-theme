@@ -130,7 +130,13 @@ If you set `background.enabled=false`, the archive contains only
 `colors.tdesktop-theme`, and Telegram keeps whichever background you have
 selected in **Settings → Chat Settings** (its built-in default if none).
 
-Wallpaper processing needs Pillow. Interactive helper:
+Wallpaper processing needs Pillow. The supported source formats are JPG,
+JPEG, PNG, WebP, AVIF, BMP and TIFF; the output is always converted to JPEG
+(`background.jpg`). WebP, AVIF and TIFF depend on optional codecs in the
+installed Pillow build — if your build lacks a codec for a format,
+wallpapers in that format cannot be processed (the unit tests skip those
+formats explicitly rather than silently widening coverage). GIF and other
+animated formats are not supported. Interactive helper:
 
 ```bash
 caelestia-telegram-theme configure
@@ -172,6 +178,13 @@ Telegram Desktop automatically reloads the imported theme when that file is
 replaced, so palette and wallpaper changes apply without restarting Telegram.
 If Telegram is not running, the theme is still generated and will be available
 when Telegram is opened.
+
+Rapid successive events (for example, a wallpaper crossfade or a burst of
+palette changes) are **debounced**: each event pushes the restart deadline
+forward, but at most one restart is pending at a time, and it always runs
+with the latest state. The debounce window is 3 seconds and is coordinated
+through a short-lived `systemd-run` timer unit, so no polling processes are
+left behind.
 
 > **Note:** The systemd unit passes `${CAELESTIA_MODE:-full}` to the generator.
 > `trigger()` sets this environment variable dynamically based on the MD5 check,

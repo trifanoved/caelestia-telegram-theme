@@ -628,6 +628,115 @@ class ArchiveGenerationTests(unittest.TestCase):
                 )
                 self.assertIsNone(archive.testzip())
 
+    def test_rebuild_oversized_archive_is_rejected_and_original_kept(self) -> None:
+        # A rebuilt archive over the 5 MiB Telegram limit must be rejected
+        # before replacement: the previous archive stays byte-identical and
+        # the temporary file is cleaned up.
+        import random
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output_path = root / "current.tdesktop-theme"
+            original_colors = "windowBg: #123456;\n"
+            with zipfile.ZipFile(output_path, "w") as archive:
+                archive.writestr("colors.tdesktop-theme", original_colors)
+                archive.writestr("background.jpg", b"old-wallpaper")
+            before = output_path.read_bytes()
+
+            config = {
+                "output_file": str(output_path),
+                "background": {"enabled": True},
+            }
+            oversized = random.Random(0).randbytes(6 * 1024 * 1024)
+            with (
+                mock.patch.object(app, "load_config", return_value=config),
+                mock.patch.object(
+                    app, "get_wallpaper", return_value=root / "wallpaper.png"
+                ),
+                mock.patch.object(
+                    app,
+                    "process_wallpaper",
+                    return_value=("background.jpg", oversized),
+                ),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "too large"):
+                    app.rebuild_background()
+
+            self.assertEqual(output_path.read_bytes(), before)
+            self.assertEqual(
+                [p.name for p in root.iterdir() if p.suffix == ".tmp"], []
+            )
+
+
+class ArchiveValidationTests(unittest.TestCase):
+    """Unit tests for the shared pre-replacement archive validation."""
+
+    @staticmethod
+    def _make_archive(
+        path: Path,
+        names: dict[str, bytes],
+        size_pad: int = 0,
+    ) -> None:
+        with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as z:
+            for name, data in names.items():
+                z.writestr(name, data)
+            if size_pad:
+                # Incompressible padding to push the archive over the limit.
+                import random
+
+                z.writestr("padding.bin", random.Random(1).randbytes(size_pad))
+
+    def test_valid_archive_passes(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "theme.tdesktop-theme"
+            self._make_archive(
+                path,
+                {
+                    "colors.tdesktop-theme": b"windowBg: #123456;\n",
+                    "background.jpg": b"jpeg-bytes",
+                },
+            )
+            app._validate_theme_archive(path, "background.jpg")
+
+    def test_missing_colors_entry_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "theme.tdesktop-theme"
+            self._make_archive(path, {"background.jpg": b"x"})
+            with self.assertRaisesRegex(RuntimeError, "missing colors"):
+                app._validate_theme_archive(path, None)
+
+    def test_missing_wallpaper_when_expected_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "theme.tdesktop-theme"
+            self._make_archive(path, {"colors.tdesktop-theme": b"x"})
+            with self.assertRaisesRegex(RuntimeError, "missing its wallpaper"):
+                app._validate_theme_archive(path, "background.jpg")
+
+    def test_wallpaper_present_when_disabled_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "theme.tdesktop-theme"
+            self._make_archive(
+                path,
+                {
+                    "colors.tdesktop-theme": b"x",
+                    "background.jpg": b"stale",
+                },
+            )
+            with self.assertRaisesRegex(RuntimeError, "should not be present"):
+                app._validate_theme_archive(path, None)
+
+    def test_oversized_archive_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "theme.tdesktop-theme"
+            self._make_archive(
+                path,
+                {"colors.tdesktop-theme": b"x"},
+                size_pad=6 * 1024 * 1024,
+            )
+            self.assertGreater(path.stat().st_size, app.MAX_ARCHIVE_SIZE)
+            with self.assertRaisesRegex(RuntimeError, "too large"):
+                app._validate_theme_archive(path, None)
+
 
 class WallpaperCompressionTests(unittest.TestCase):
     def test_disabled_processing_does_not_require_a_wallpaper_path(self) -> None:
@@ -699,33 +808,44 @@ class WallpaperCompressionTests(unittest.TestCase):
             self.assertLess(recorded[0], 20)
             self.assertAlmostEqual(recorded[0], 20 * scale, delta=0.05)
 
-    def test_additional_wallpaper_formats_are_accepted(self) -> None:
+    def test_supported_wallpaper_formats_decode_and_convert_to_jpeg(self) -> None:
+        # Every suffix accepted by process_wallpaper must actually decode
+        # with the installed Pillow and convert to JPEG. Optional codecs
+        # (WEBP/AVIF/TIFF depend on the Pillow build) are skipped explicitly
+        # per format instead of silently widening coverage.
         try:
             from PIL import Image
         except ImportError:
             self.skipTest("Pillow is not installed")
 
+        import io
+
         candidates = (
+            (".jpg", "JPEG"),
+            (".jpeg", "JPEG"),
+            (".png", "PNG"),
             (".webp", "WEBP"),
             (".bmp", "BMP"),
+            (".tif", "TIFF"),
             (".tiff", "TIFF"),
             (".avif", "AVIF"),
         )
-        encodable = []
-        for suffix, fmt in candidates:
-            try:
-                Image.new("RGB", (8, 8), (1, 2, 3)).save(
-                    __import__("io").BytesIO(), format=fmt
-                )
-            except Exception:
-                continue  # Encoder unavailable in this Pillow build.
-            encodable.append((suffix, fmt))
-
-        self.assertTrue(encodable, "no extra wallpaper format encoders available")
+        self.assertEqual(
+            {suffix for suffix, _ in candidates},
+            set(wallpaper.SUPPORTED_WALLPAPER_SUFFIXES),
+            "test does not cover every supported suffix",
+        )
 
         with tempfile.TemporaryDirectory() as directory:
-            for suffix, fmt in encodable:
+            for suffix, fmt in candidates:
                 with self.subTest(fmt=fmt):
+                    try:
+                        Image.new("RGB", (8, 8), (1, 2, 3)).save(
+                            io.BytesIO(), format=fmt
+                        )
+                    except Exception:
+                        self.skipTest(f"this Pillow build cannot encode {fmt}")
+
                     source = Path(directory) / f"wallpaper{suffix}"
                     Image.new("RGB", (64, 64), (10, 20, 30)).save(
                         source, format=fmt
@@ -736,7 +856,7 @@ class WallpaperCompressionTests(unittest.TestCase):
                     )
                     self.assertEqual(filename, "background.jpg")
                     self.assertIsNotNone(data)
-                    with Image.open(__import__("io").BytesIO(data)) as result:
+                    with Image.open(io.BytesIO(data)) as result:
                         self.assertEqual(result.format, "JPEG")
 
     def test_unsupported_wallpaper_suffix_is_rejected(self) -> None:
