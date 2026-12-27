@@ -461,19 +461,47 @@ def restart_telegram() -> bool:
 
 DEBOUNCE_SECONDS = 3.0
 
+# A scheduled worker is considered lost (e.g. its transient unit failed to
+# start) once this long has passed since its expected fire time; the next
+# event then plans a fresh worker instead of waiting forever.
+DEBOUNCE_WORKER_GRACE_SECONDS = 15.0
 
-def _schedule_debounced_trigger(delay: float) -> None:
-    """Re-run the trigger once the debounce window has passed.
 
-    A burst of Caelestia events can deliver the final wallpaper or scheme
-    state just after the debounce window closes. Scheduling a one-shot
-    systemd-run timer guarantees the last event is still processed instead
-    of being silently dropped.
+def _read_debounce_state(lock) -> dict:
+    """Read the debounce state while the caller holds the flock."""
+    lock.seek(0)
+    text = lock.read().strip()
+    if not text:
+        return {}
+    try:
+        state = json.loads(text)
+    except json.JSONDecodeError:
+        # Leftover state from an older version (a bare timestamp): ignore it.
+        return {}
+    return state if isinstance(state, dict) else {}
+
+
+def _write_debounce_state(lock, state: dict) -> None:
+    """Write the debounce state while the caller holds the flock."""
+    lock.seek(0)
+    lock.truncate()
+    lock.write(json.dumps(state))
+    lock.flush()
+
+
+def _schedule_debounce_worker(delay: float) -> bool:
+    """Start a transient user service that runs the trigger worker after delay.
+
+    The unit name is unique per scheduling and ``--collect`` reaps it once
+    it has finished, so re-scheduling never collides with a finished unit.
     """
+    unit = f"caelestia-telegram-debounce-{os.getpid()}-{int(time.time() * 1000)}"
     command = [
-        "systemd-run", "--user", "--quiet",
+        "systemd-run", "--user", "--quiet", "--collect",
+        f"--unit={unit}",
         f"--on-active={delay:.2f}",
-        "--", sys.executable, str(Path(__file__).resolve()), "trigger",
+        "--", sys.executable, str(Path(__file__).resolve()),
+        "trigger", "--debounce-worker",
     ]
     try:
         subprocess.run(
@@ -482,61 +510,103 @@ def _schedule_debounced_trigger(delay: float) -> None:
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
+        return True
     except OSError:
         logging.warning(
-            "Could not schedule a debounced re-check; "
+            "Could not schedule the debounced trigger worker; "
             "systemd-run failed to start.",
             exc_info=True,
         )
+        return False
 
 
-def trigger() -> None:
-    # Import the compositor/session environment into the user systemd manager,
-    # because services do not automatically inherit the hook's environment.
-    names = (
-        "WAYLAND_DISPLAY", "DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR",
-        "DBUS_SESSION_BUS_ADDRESS", "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE",
-        "WALLPAPER_PATH",
-    )
-    present = [name for name in names if os.environ.get(name)]
-    if present:
-        subprocess.run(
-            ["systemctl", "--user", "import-environment", *present],
-            check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+def _trigger_debounce_event() -> None:
+    """Record a Caelestia event and keep at most one worker pending.
+
+    Every event pushes the debounce deadline forward. The already
+    scheduled worker re-reads the deadline when it fires, so a burst of
+    events collapses into a single final rebuild without spawning extra
+    timers and without losing the last event's state.
+    """
+    now = time.time()
+    deadline = now + DEBOUNCE_SECONDS
+    with LOCK_FILE.open("a+", encoding="utf-8") as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        state = _read_debounce_state(lock)
+        worker_at = state.get("worker")
+        worker_pending = (
+            isinstance(worker_at, (int, float))
+            and not isinstance(worker_at, bool)
+            and worker_at + DEBOUNCE_WORKER_GRACE_SECONDS > now
+        )
+        if not worker_pending:
+            # No live worker (or the previous one is lost): plan one for
+            # the end of the debounce window.
+            worker_at = deadline
+        _write_debounce_state(
+            lock, {"deadline": deadline, "worker": worker_at}
         )
 
-    APP_STATE.mkdir(parents=True, exist_ok=True)
+    if worker_pending:
+        return
+
+    # Schedule outside the lock: the worker re-reads the state file when
+    # it fires. If scheduling fails, drop the marker so the next event
+    # retries immediately instead of waiting for the grace period.
+    if not _schedule_debounce_worker(DEBOUNCE_SECONDS):
+        with LOCK_FILE.open("a+", encoding="utf-8") as lock:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            state = _read_debounce_state(lock)
+            if state.get("worker") == worker_at:
+                state["worker"] = None
+                _write_debounce_state(lock, state)
+
+
+def _run_debounce_worker() -> None:
+    """Fire-time half of the debounce: rebuild once the window has passed.
+
+    If newer events pushed the deadline forward, the worker re-schedules
+    itself instead of rebuilding too early. The flock is always released
+    before any systemd call, so scheduling a replacement worker can never
+    deadlock against the lock it holds itself.
+    """
+    reschedule_after: float | None = None
     with LOCK_FILE.open("a+", encoding="utf-8") as lock:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
         now = time.time()
-        lock.seek(0)
-        previous_text = lock.read().strip()
-        try:
-            previous = float(previous_text) if previous_text else 0.0
-        except ValueError:
-            previous = 0.0
-        if now - previous < DEBOUNCE_SECONDS:
-            remaining = DEBOUNCE_SECONDS - (now - previous)
-            logging.info(
-                "Duplicate Caelestia hook suppressed (debounce); "
-                "re-checking in %.1f s.",
-                remaining,
-            )
-            _schedule_debounced_trigger(remaining)
+        state = _read_debounce_state(lock)
+        deadline = state.get("deadline")
+        if not isinstance(deadline, (int, float)) or isinstance(deadline, bool):
+            # No pending deadline: nothing was planned (or another worker
+            # already consumed it).
             return
-        lock.seek(0)
-        lock.truncate()
-        lock.write(str(now))
-        lock.flush()
+        if now < deadline:
+            # The window was extended after this worker was scheduled;
+            # re-check closer to the new deadline.
+            reschedule_after = deadline - now
+            _write_debounce_state(
+                lock, {"deadline": deadline, "worker": deadline}
+            )
+        else:
+            # Window passed; consume the deadline so the next event plans
+            # a fresh worker.
+            _write_debounce_state(lock, {"deadline": None, "worker": None})
 
+    if reschedule_after is not None:
+        _schedule_debounce_worker(reschedule_after)
+        return
+
+    _start_theme_generation()
+
+
+def _start_theme_generation() -> None:
+    """Start the theme service in the mode matching the current state."""
     # Auto-detect whether colors changed by comparing scheme.json MD5
     # against the last stored snapshot.
     current_md5 = scheme_md5()
     stored_md5 = stored_scheme_md5()
 
-    if current_md5 is None:
-        mode = "full"
-    elif current_md5 != stored_md5:
+    if current_md5 is None or current_md5 != stored_md5:
         mode = "full"
     else:
         mode = "bg-only"
@@ -552,6 +622,28 @@ def trigger() -> None:
          "caelestia-telegram-theme.service"],
         check=True,
     )
+
+
+def trigger(debounce_worker: bool = False) -> None:
+    # Import the compositor/session environment into the user systemd manager,
+    # because services do not automatically inherit the hook's environment.
+    names = (
+        "WAYLAND_DISPLAY", "DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR",
+        "DBUS_SESSION_BUS_ADDRESS", "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE",
+        "WALLPAPER_PATH",
+    )
+    present = [name for name in names if os.environ.get(name)]
+    if present:
+        subprocess.run(
+            ["systemctl", "--user", "import-environment", *present],
+            check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+
+    APP_STATE.mkdir(parents=True, exist_ok=True)
+    if debounce_worker:
+        _run_debounce_worker()
+    else:
+        _trigger_debounce_event()
 
 
 def _scheme_description(cfg: dict) -> str:
@@ -812,6 +904,11 @@ def main() -> int:
         action="store_true",
         help="configure: save the settings without requesting a rebuild",
     )
+    parser.add_argument(
+        "--debounce-worker",
+        action="store_true",
+        help=argparse.SUPPRESS,  # internal: fire-time half of the debounce
+    )
     args = parser.parse_args()
     setup_logging()
     try:
@@ -821,7 +918,7 @@ def main() -> int:
             generate(mode=args.mode)
             restart_telegram()
         elif args.action == "trigger":
-            trigger()
+            trigger(debounce_worker=args.debounce_worker)
         elif args.action == "status":
             for line in status_lines():
                 print(line)

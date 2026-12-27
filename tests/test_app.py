@@ -5,6 +5,7 @@ import importlib.util
 import json
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import zipfile
@@ -754,45 +755,159 @@ class WallpaperCompressionTests(unittest.TestCase):
 
 
 class TriggerDebounceTests(unittest.TestCase):
-    def _run_trigger(self, directory: Path, lock_text: str) -> list:
-        lock_path = Path(directory) / "lock"
-        lock_path.write_text(lock_text, encoding="utf-8")
+    """Debounce: deadline marker + one self-rescheduling worker under flock.
+
+    No real systemd and no real waiting here: subprocess.run is mocked and
+    the debounce state is inspected directly from the lock file.
+    """
+
+    def _state(self, directory: Path) -> dict:
+        text = (Path(directory) / "lock").read_text(encoding="utf-8").strip()
+        return json.loads(text) if text else {}
+
+    def _write_state(self, directory: Path, state: dict) -> None:
+        (Path(directory) / "lock").write_text(
+            json.dumps(state), encoding="utf-8"
+        )
+
+    def _run_trigger(
+        self, directory: Path, *, debounce_worker: bool = False
+    ) -> list:
         with (
-            mock.patch.object(app, "LOCK_FILE", lock_path),
+            mock.patch.object(app, "LOCK_FILE", Path(directory) / "lock"),
             mock.patch.object(app, "APP_STATE", Path(directory) / "state"),
             mock.patch.object(app.subprocess, "run") as run,
             mock.patch.object(app, "scheme_md5", return_value="abc123"),
             mock.patch.object(app, "stored_scheme_md5", return_value="abc123"),
         ):
-            app.trigger()
+            app.trigger(debounce_worker=debounce_worker)
         return [call.args[0] for call in run.call_args_list]
 
-    def test_suppressed_event_schedules_delayed_recheck(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            commands = self._run_trigger(Path(directory), str(time.time()))
-        retries = [cmd for cmd in commands if cmd and cmd[0] == "systemd-run"]
-        self.assertEqual(len(retries), 1)
-        self.assertTrue(
-            any(arg.startswith("--on-active=") for arg in retries[0]),
-            "retry must be scheduled with systemd-run --on-active",
-        )
-        self.assertEqual(retries[0][-1], "trigger")
-        # The service itself must not be started for a suppressed event.
-        self.assertFalse(
-            any("caelestia-telegram-theme.service" in cmd for cmd in commands)
-        )
+    @staticmethod
+    def _timers(commands: list) -> list:
+        return [cmd for cmd in commands if cmd and cmd[0] == "systemd-run"]
 
-    def test_accepted_event_starts_service_without_retry(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            commands = self._run_trigger(Path(directory), "")
-        self.assertFalse(
-            any(cmd and cmd[0] == "systemd-run" for cmd in commands)
-        )
-        starts = [
+    @staticmethod
+    def _service_starts(commands: list) -> list:
+        return [
             cmd for cmd in commands
             if "caelestia-telegram-theme.service" in cmd
         ]
-        self.assertEqual(len(starts), 1)
+
+    def test_first_event_schedules_exactly_one_worker(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            commands = self._run_trigger(root)
+            state = self._state(root)
+        timers = self._timers(commands)
+        self.assertEqual(len(timers), 1)
+        self.assertTrue(
+            any(arg.startswith("--on-active=") for arg in timers[0]),
+            "worker must be scheduled with systemd-run --on-active",
+        )
+        self.assertIn("--debounce-worker", timers[0])
+        # The service itself must not start before the window has passed.
+        self.assertEqual(self._service_starts(commands), [])
+        self.assertGreater(state["deadline"], time.time())
+        self.assertEqual(state["worker"], state["deadline"])
+
+    def test_burst_of_events_keeps_one_worker_and_last_deadline(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            deadlines = []
+            with (
+                mock.patch.object(app, "LOCK_FILE", root / "lock"),
+                mock.patch.object(app, "APP_STATE", root / "state"),
+                mock.patch.object(app.subprocess, "run") as run,
+                mock.patch.object(app, "scheme_md5", return_value="abc123"),
+                mock.patch.object(app, "stored_scheme_md5", return_value="abc123"),
+            ):
+                for _ in range(5):
+                    app.trigger()
+                    deadlines.append(self._state(root)["deadline"])
+            commands = [call.args[0] for call in run.call_args_list]
+            state = self._state(root)
+
+        # A burst must never spawn more than one pending worker: all five
+        # events share a single systemd-run invocation.
+        self.assertEqual(len(self._timers(commands)), 1)
+        # The last event moved the deadline forward: nothing was lost.
+        self.assertEqual(deadlines, sorted(deadlines))
+        self.assertGreater(deadlines[-1], deadlines[0])
+        self.assertGreater(state["deadline"], time.time())
+
+    def test_worker_starts_service_once_the_window_passed(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._write_state(
+                root, {"deadline": time.time() - 1.0, "worker": time.time() - 1.0}
+            )
+            commands = self._run_trigger(root, debounce_worker=True)
+            state = self._state(root)
+        self.assertEqual(len(self._service_starts(commands)), 1)
+        # The window is over: no extra timer, the deadline is consumed.
+        self.assertEqual(self._timers(commands), [])
+        self.assertIsNone(state["deadline"])
+        self.assertIsNone(state["worker"])
+
+    def test_worker_reschedules_when_the_deadline_was_extended(self) -> None:
+        deadline = time.time() + 2.0
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._write_state(root, {"deadline": deadline, "worker": deadline})
+            commands = self._run_trigger(root, debounce_worker=True)
+            state = self._state(root)
+        timers = self._timers(commands)
+        self.assertEqual(len(timers), 1)
+        self.assertIn("--debounce-worker", timers[0])
+        self.assertEqual(self._service_starts(commands), [])
+        # The extended deadline survives for the replacement worker.
+        self.assertEqual(state["deadline"], deadline)
+
+    def test_worker_without_pending_deadline_does_nothing(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            commands = self._run_trigger(root, debounce_worker=True)
+        self.assertEqual(self._timers(commands), [])
+        self.assertEqual(self._service_starts(commands), [])
+
+    def test_legacy_timestamp_state_is_ignored(self) -> None:
+        # Leftover state from an older version: a bare timestamp, not JSON.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "lock").write_text(str(time.time()), encoding="utf-8")
+            commands = self._run_trigger(root, debounce_worker=True)
+        self.assertEqual(self._timers(commands), [])
+        self.assertEqual(self._service_starts(commands), [])
+
+    def test_concurrent_events_keep_lock_state_consistent(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+
+            def worker() -> None:
+                for _ in range(5):
+                    app.trigger()
+
+            # Patch once for all threads: concurrent patch/unpatch of the
+            # same attribute would race against each other.
+            with (
+                mock.patch.object(app, "LOCK_FILE", root / "lock"),
+                mock.patch.object(app, "APP_STATE", root / "state"),
+                mock.patch.object(app.subprocess, "run"),
+                mock.patch.object(app, "scheme_md5", return_value="abc123"),
+                mock.patch.object(app, "stored_scheme_md5", return_value="abc123"),
+            ):
+                threads = [threading.Thread(target=worker) for _ in range(4)]
+                for thread in threads:
+                    thread.start()
+                for thread in threads:
+                    thread.join()
+
+            # flock serialises the readers/writers: the final state must be
+            # a single well-formed record, not interleaved garbage.
+            state = self._state(root)
+        self.assertIsInstance(state.get("deadline"), float)
+        self.assertGreater(state["deadline"], time.time())
 
 
 class TelegramBinaryDiscoveryTests(unittest.TestCase):
