@@ -812,17 +812,72 @@ def _scheme_checksum_state() -> str:
     return "changed since the last generation"
 
 
+def _archive_wallpaper_status(output_path: Path, background: dict) -> str:
+    """Describe the wallpaper the theme archive *actually* contains.
+
+    The configuration only describes the desired behaviour; this helper
+    inspects the real archive so a failed generation, a stale archive or
+    a corrupted file is reported honestly instead of being masked by a
+    "bundled"/"not bundled" claim derived from config alone.  The archive
+    is only ever read, never modified, and read errors never raise.
+    """
+    enabled = bool(background.get("enabled"))
+    settings = (
+        f"enabled in config (blur={background.get('blur_radius')}, "
+        f"brightness={background.get('brightness')})"
+    )
+
+    if not output_path.exists():
+        if enabled:
+            return f"{settings}; archive not generated yet"
+        return "not bundled (Telegram keeps its own)"
+
+    try:
+        with zipfile.ZipFile(output_path, "r") as archive:
+            bad = archive.testzip()
+            names = set(archive.namelist()) if bad is None else set()
+    except zipfile.BadZipFile:
+        return "archive is corrupted (not a valid ZIP); regenerate the theme"
+    except OSError:
+        return "archive is not readable; regenerate the theme"
+
+    if bad is not None:
+        return (
+            f"archive is corrupted (damaged member: {bad}); "
+            "regenerate the theme"
+        )
+    if "colors.tdesktop-theme" not in names:
+        return (
+            "archive is invalid (missing colors.tdesktop-theme); "
+            "regenerate the theme"
+        )
+
+    has_background = "background.jpg" in names
+    if enabled and has_background:
+        return (
+            f"bundled (blur={background.get('blur_radius')}, "
+            f"brightness={background.get('brightness')})"
+        )
+    if enabled:
+        return (
+            f"{settings} but missing from the archive; the last generation "
+            "may have failed — check the log"
+        )
+    if has_background:
+        return (
+            "disabled in config but still present in the archive "
+            "(stale; regenerate the theme to apply)"
+        )
+    return "not bundled (Telegram keeps its own)"
+
+
 def status_lines() -> list[str]:
     """Collect the lines printed by the ``status`` action."""
     cfg = load_config()
     background = cfg.get("background", {})
-    if background.get("enabled"):
-        wallpaper_mode = (
-            f"bundled (blur={background.get('blur_radius')}, "
-            f"brightness={background.get('brightness')})"
-        )
-    else:
-        wallpaper_mode = "not bundled (Telegram keeps its own)"
+    wallpaper_mode = _archive_wallpaper_status(
+        Path(cfg["output_file"]).expanduser(), background
+    )
 
     output_path = Path(cfg["output_file"]).expanduser()
     try:

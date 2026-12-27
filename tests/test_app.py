@@ -248,6 +248,15 @@ class StatusLinesTests(unittest.TestCase):
         ):
             return app.status_lines()
 
+    def _write_archive(
+        self, path: Path, *, colors: bool = True, background: bool = False,
+    ) -> None:
+        with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            if colors:
+                archive.writestr("colors.tdesktop-theme", "layerColors {}")
+            if background:
+                archive.writestr("background.jpg", b"\xff\xd8fake-jpeg-bytes")
+
     def test_status_reports_scheme_and_uptodate_checksum(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -262,11 +271,76 @@ class StatusLinesTests(unittest.TestCase):
             joined = "\n".join(lines)
             self.assertIn("Telegram running: yes (4242)", joined)
             self.assertIn("Telegram binary: telegram-desktop", joined)
-            self.assertIn("Wallpaper: bundled (blur=6.7, brightness=0.67)", joined)
+            # No archive exists yet: the wallpaper line must not claim
+            # "bundled" based on config alone.
+            self.assertIn(
+                "Wallpaper: enabled in config (blur=6.7, brightness=0.67); "
+                "archive not generated yet",
+                joined,
+            )
             self.assertIn("Scheme: dynamic (default, dark, tonalspot)", joined)
             self.assertIn("Scheme checksum: up to date", joined)
             self.assertIn("not generated yet", joined)
             self.assertTrue(any(line.startswith("Output: ") for line in lines))
+
+    def test_status_reports_bundled_when_archive_really_has_wallpaper(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            archive_path = root / "current.tdesktop-theme"
+            self._write_archive(archive_path, background=True)
+            lines = self._lines(self._config(root))
+            self.assertIn(
+                "Wallpaper: bundled (blur=6.7, brightness=0.67)", "\n".join(lines)
+            )
+
+    def test_status_reports_missing_wallpaper_in_enabled_archive(self) -> None:
+        # Config says the wallpaper should be bundled, but the archive
+        # only carries colors (e.g. the last generation degraded).
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._write_archive(root / "current.tdesktop-theme", background=False)
+            lines = self._lines(self._config(root))
+            joined = "\n".join(lines)
+            self.assertIn("Wallpaper: enabled in config", joined)
+            self.assertIn("missing from the archive", joined)
+            self.assertNotIn("bundled (", joined)
+
+    def test_status_reports_stale_wallpaper_in_disabled_archive(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._write_archive(root / "current.tdesktop-theme", background=True)
+            lines = self._lines(self._config(root, enabled=False))
+            joined = "\n".join(lines)
+            self.assertIn("disabled in config", joined)
+            self.assertIn("stale", joined)
+
+    def test_status_reports_corrupted_archive_without_traceback(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            archive_path = root / "current.tdesktop-theme"
+            archive_path.write_bytes(b"PK\x03\x04garbage-not-a-real-zip")
+            lines = self._lines(self._config(root))
+            self.assertIn("corrupted", "\n".join(lines))
+
+    def test_status_reports_archive_missing_colors_file(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            archive_path = root / "current.tdesktop-theme"
+            # A valid ZIP without the mandatory colors file.
+            with zipfile.ZipFile(archive_path, "w") as archive:
+                archive.writestr("notes.txt", "wrong content")
+            lines = self._lines(self._config(root, enabled=False))
+            self.assertIn("invalid (missing colors.tdesktop-theme)", "\n".join(lines))
+
+    def test_status_does_not_modify_the_archive(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            archive_path = root / "current.tdesktop-theme"
+            self._write_archive(archive_path, background=True)
+            before = (archive_path.stat().st_mtime_ns, archive_path.read_bytes())
+            self._lines(self._config(root))
+            after = (archive_path.stat().st_mtime_ns, archive_path.read_bytes())
+            self.assertEqual(before, after)
 
     def test_status_flags_changed_checksum(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
