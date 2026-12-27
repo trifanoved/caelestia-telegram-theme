@@ -486,6 +486,16 @@ DEBOUNCE_SECONDS = 3.0
 # event then plans a fresh worker instead of waiting forever.
 DEBOUNCE_WORKER_GRACE_SECONDS = 15.0
 
+# Bounded retries after a failed theme service start: the worker re-arms
+# itself a couple of times, then gives up with a clear diagnostic instead
+# of looping forever against an unavailable service.
+DEBOUNCE_GENERATION_MAX_RETRIES = 2
+DEBOUNCE_GENERATION_RETRY_SECONDS = 2.0
+
+# systemd's default timer accuracy window is one minute, which would smear
+# the debounce fire time. Ask for 100 ms resolution explicitly.
+DEBOUNCE_TIMER_ACCURACY = "AccuracySec=100ms"
+
 
 def _read_debounce_state(lock) -> dict:
     """Read the debounce state while the caller holds the flock."""
@@ -514,23 +524,29 @@ def _schedule_debounce_worker(delay: float) -> bool:
 
     The unit name is unique per scheduling and ``--collect`` reaps it once
     it has finished, so re-scheduling never collides with a finished unit.
+    The timer accuracy is pinned to 100 ms so the fire time does not drift
+    into systemd's default one-minute accuracy window.
+
+    Returns True only when systemd-run confirmed the scheduling; callers
+    must not leave a "worker exists" marker behind on failure.
     """
     unit = f"caelestia-telegram-debounce-{os.getpid()}-{int(time.time() * 1000)}"
     command = [
         "systemd-run", "--user", "--quiet", "--collect",
         f"--unit={unit}",
         f"--on-active={delay:.2f}",
+        f"--timer-property={DEBOUNCE_TIMER_ACCURACY}",
         "--", sys.executable, str(Path(__file__).resolve()),
         "trigger", "--debounce-worker",
     ]
     try:
-        subprocess.run(
+        result = subprocess.run(
             command,
             check=False,
             stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
         )
-        return True
     except OSError:
         logging.warning(
             "Could not schedule the debounced trigger worker; "
@@ -538,6 +554,15 @@ def _schedule_debounce_worker(delay: float) -> bool:
             exc_info=True,
         )
         return False
+    if result.returncode != 0:
+        logging.warning(
+            "systemd-run failed to schedule the debounced trigger worker "
+            "(exit code %s): %s",
+            result.returncode,
+            (result.stderr or "").strip(),
+        )
+        return False
+    return True
 
 
 def _trigger_debounce_event() -> None:
@@ -605,18 +630,110 @@ def _run_debounce_worker() -> None:
             # re-check closer to the new deadline.
             reschedule_after = deadline - now
             _write_debounce_state(
-                lock, {"deadline": deadline, "worker": deadline}
+                lock,
+                {
+                    "deadline": deadline,
+                    "worker": deadline,
+                    "retries": state.get("retries"),
+                },
             )
         else:
             # Window passed; consume the deadline so the next event plans
-            # a fresh worker.
-            _write_debounce_state(lock, {"deadline": None, "worker": None})
+            # a fresh worker. Keep the retry counter: it bounds repeated
+            # start failures and is reset once a start succeeds.
+            _write_debounce_state(
+                lock,
+                {
+                    "deadline": None,
+                    "worker": None,
+                    "retries": state.get("retries"),
+                },
+            )
 
     if reschedule_after is not None:
-        _schedule_debounce_worker(reschedule_after)
+        if not _schedule_debounce_worker(reschedule_after):
+            # Rescheduling failed: drop the worker marker (only if it still
+            # matches what this worker wrote) so the next event retries
+            # immediately instead of waiting out the grace period.
+            with LOCK_FILE.open("a+", encoding="utf-8") as lock:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+                state = _read_debounce_state(lock)
+                if state.get("worker") == deadline:
+                    state["worker"] = None
+                    _write_debounce_state(lock, state)
         return
 
-    _start_theme_generation()
+    try:
+        _start_theme_generation()
+    except (OSError, subprocess.SubprocessError):
+        logging.exception(
+            "Theme generation could not be started after the debounce "
+            "window passed; scheduling a bounded retry."
+        )
+        _retry_generation_after_failure(deadline)
+        return
+
+    # Generation started cleanly: reset the retry budget so future
+    # failures get the full retry allowance again.
+    with LOCK_FILE.open("a+", encoding="utf-8") as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        state = _read_debounce_state(lock)
+        if state.get("deadline") is None and state.get("retries") is not None:
+            state["retries"] = None
+            _write_debounce_state(lock, state)
+
+
+def _retry_generation_after_failure(deadline: float) -> None:
+    """Re-arm the debounce worker a bounded number of times after a failed start.
+
+    The worker consumed its deadline before starting the generation, so a
+    failed ``systemctl start`` would otherwise lose the last event. This
+    re-arms a short retry while keeping the original deadline, but only
+    when no newer event has replaced the state in the meantime: a newer
+    event plans (or extends) its own worker and must never be overwritten.
+    Once the retry budget is exhausted the state is cleared so the next
+    Caelestia event can plan a fresh worker.
+    """
+    with LOCK_FILE.open("a+", encoding="utf-8") as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        state = _read_debounce_state(lock)
+        if state.get("deadline") is not None:
+            # A newer event arrived during the failure handling and owns
+            # the state now: leave its (newer) deadline and worker alone.
+            logging.info(
+                "Skipping the generation retry: a newer event already "
+                "replaced the debounce state."
+            )
+            return
+        retries = state.get("retries")
+        if not isinstance(retries, int) or isinstance(retries, bool):
+            retries = 0
+        if retries >= DEBOUNCE_GENERATION_MAX_RETRIES:
+            logging.error(
+                "Theme generation start failed %d time(s); giving up until "
+                "the next Caelestia event. Check manager.log and the state "
+                "of caelestia-telegram-theme.service.",
+                DEBOUNCE_GENERATION_MAX_RETRIES,
+            )
+            _write_debounce_state(
+                lock, {"deadline": None, "worker": None, "retries": 0}
+            )
+            return
+        retries += 1
+        retry_at = time.time() + DEBOUNCE_GENERATION_RETRY_SECONDS
+        _write_debounce_state(
+            lock, {"deadline": deadline, "worker": retry_at, "retries": retries}
+        )
+
+    if not _schedule_debounce_worker(DEBOUNCE_GENERATION_RETRY_SECONDS):
+        # The retry could not be scheduled either: drop the worker marker
+        # so the next event retries instead of waiting out the grace period.
+        with LOCK_FILE.open("a+", encoding="utf-8") as lock:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            state = _read_debounce_state(lock)
+            if state.get("worker") == retry_at:
+                state["worker"] = None
+                _write_debounce_state(lock, state)
 
 
 def _start_theme_generation() -> None:

@@ -4,6 +4,7 @@ import hashlib
 import importlib.util
 import json
 import re
+import subprocess
 import sys
 import tempfile
 import threading
@@ -951,13 +952,23 @@ class TriggerDebounceTests(unittest.TestCase):
             json.dumps(state), encoding="utf-8"
         )
 
+    @staticmethod
+    def _ok_run() -> mock.MagicMock:
+        """A subprocess.run mock that reports every command as successful."""
+        run = mock.MagicMock()
+        run.return_value = mock.Mock(returncode=0, stderr="")
+        return run
+
     def _run_trigger(
-        self, directory: Path, *, debounce_worker: bool = False
+        self, directory: Path, *, debounce_worker: bool = False,
+        run=None,
     ) -> list:
+        if run is None:
+            run = self._ok_run()
         with (
             mock.patch.object(app, "LOCK_FILE", Path(directory) / "lock"),
             mock.patch.object(app, "APP_STATE", Path(directory) / "state"),
-            mock.patch.object(app.subprocess, "run") as run,
+            mock.patch.object(app.subprocess, "run", run),
             mock.patch.object(app, "scheme_md5", return_value="abc123"),
             mock.patch.object(app, "stored_scheme_md5", return_value="abc123"),
         ):
@@ -996,10 +1007,11 @@ class TriggerDebounceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             deadlines = []
+            run = self._ok_run()
             with (
                 mock.patch.object(app, "LOCK_FILE", root / "lock"),
                 mock.patch.object(app, "APP_STATE", root / "state"),
-                mock.patch.object(app.subprocess, "run") as run,
+                mock.patch.object(app.subprocess, "run", run),
                 mock.patch.object(app, "scheme_md5", return_value="abc123"),
                 mock.patch.object(app, "stored_scheme_md5", return_value="abc123"),
             ):
@@ -1071,10 +1083,11 @@ class TriggerDebounceTests(unittest.TestCase):
 
             # Patch once for all threads: concurrent patch/unpatch of the
             # same attribute would race against each other.
+            run = self._ok_run()
             with (
                 mock.patch.object(app, "LOCK_FILE", root / "lock"),
                 mock.patch.object(app, "APP_STATE", root / "state"),
-                mock.patch.object(app.subprocess, "run"),
+                mock.patch.object(app.subprocess, "run", run),
                 mock.patch.object(app, "scheme_md5", return_value="abc123"),
                 mock.patch.object(app, "stored_scheme_md5", return_value="abc123"),
             ):
@@ -1087,8 +1100,199 @@ class TriggerDebounceTests(unittest.TestCase):
             # flock serialises the readers/writers: the final state must be
             # a single well-formed record, not interleaved garbage.
             state = self._state(root)
+            commands = [call.args[0] for call in run.call_args_list]
+
         self.assertIsInstance(state.get("deadline"), float)
         self.assertGreater(state["deadline"], time.time())
+        # 20 events across 4 threads must still collapse into one pending
+        # worker: no runaway transient units.
+        self.assertEqual(len(self._timers(commands)), 1)
+
+    def test_timer_accuracy_is_pinned_explicitly(self) -> None:
+        # systemd's default AccuracySec is one minute; the debounce fire
+        # time must not drift into that window.
+        with tempfile.TemporaryDirectory() as directory:
+            commands = self._run_trigger(Path(directory))
+        timers = self._timers(commands)
+        self.assertEqual(len(timers), 1)
+        self.assertIn(
+            f"--timer-property={app.DEBOUNCE_TIMER_ACCURACY}", timers[0]
+        )
+        self.assertTrue(
+            any(arg.startswith("--on-active=") for arg in timers[0]),
+            "the debounce window itself must be passed via --on-active",
+        )
+
+    def test_initial_scheduling_failure_clears_worker_marker(self) -> None:
+        # A failed systemd-run must not leave a "worker exists" marker:
+        # the next event has to retry immediately.
+        def fake_run(command, **kwargs):
+            if command and command[0] == "systemd-run":
+                return mock.Mock(returncode=1, stderr="Failed to add unit")
+            return mock.Mock(returncode=0, stderr="")
+
+        run = mock.MagicMock(side_effect=fake_run)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            commands = self._run_trigger(root, run=run)
+            state = self._state(root)
+            # The following event retries: a fresh worker is planned.
+            commands2 = self._run_trigger(root)
+            state2 = self._state(root)
+        self.assertEqual(len(self._timers(commands)), 1)
+        # The event itself is kept ...
+        self.assertGreater(state["deadline"], time.time())
+        # ... but the worker marker is dropped so the retry is not blocked.
+        self.assertIsNone(state["worker"])
+        self.assertEqual(len(self._timers(commands2)), 1)
+        self.assertIsNotNone(state2["worker"])
+        self.assertEqual(state2["worker"], state2["deadline"])
+
+    def test_reschedule_failure_clears_worker_marker(self) -> None:
+        # The worker re-arming itself after an extended deadline must check
+        # the scheduling result too, not ignore it.
+        deadline = time.time() + 2.0
+        run = mock.MagicMock(
+            side_effect=lambda command, **kwargs: mock.Mock(
+                returncode=1, stderr="Failed to add unit"
+            )
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._write_state(root, {"deadline": deadline, "worker": deadline})
+            commands = self._run_trigger(
+                root, debounce_worker=True, run=run
+            )
+            state = self._state(root)
+        self.assertEqual(len(self._timers(commands)), 1)
+        self.assertEqual(self._service_starts(commands), [])
+        # The extended deadline survives for a later retry ...
+        self.assertEqual(state["deadline"], deadline)
+        # ... but the stale worker marker is dropped.
+        self.assertIsNone(state["worker"])
+
+    def test_generation_start_failure_schedules_bounded_retry(self) -> None:
+        # A failed systemctl start must not lose the event: the worker
+        # re-arms itself with the original deadline and a retry counter.
+        past = time.time() - 1.0
+
+        def fake_run(command, **kwargs):
+            if "caelestia-telegram-theme.service" in command:
+                # Mimic subprocess.run(check=True) semantics.
+                if kwargs.get("check"):
+                    raise subprocess.CalledProcessError(
+                        1, command, stderr="Failed to enqueue job"
+                    )
+                return mock.Mock(returncode=1, stderr="Failed to enqueue job")
+            return mock.Mock(returncode=0, stderr="")
+
+        run = mock.MagicMock(side_effect=fake_run)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._write_state(root, {"deadline": past, "worker": past})
+            commands = self._run_trigger(
+                root, debounce_worker=True, run=run
+            )
+            state = self._state(root)
+        self.assertEqual(len(self._service_starts(commands)), 1)
+        # Exactly one retry timer, not a storm of them.
+        self.assertEqual(len(self._timers(commands)), 1)
+        # The lost event is preserved for the retry.
+        self.assertEqual(state["deadline"], past)
+        self.assertEqual(state["retries"], 1)
+        self.assertGreater(state["worker"], time.time())
+
+    def test_generation_failure_gives_up_after_max_retries(self) -> None:
+        # With the retry budget exhausted the worker stops re-arming and
+        # leaves a clean state for the next Caelestia event.
+        past = time.time() - 1.0
+
+        def fake_run(command, **kwargs):
+            if "caelestia-telegram-theme.service" in command:
+                # Mimic subprocess.run(check=True) semantics.
+                if kwargs.get("check"):
+                    raise subprocess.CalledProcessError(
+                        1, command, stderr="Failed to enqueue job"
+                    )
+                return mock.Mock(returncode=1, stderr="Failed to enqueue job")
+            return mock.Mock(returncode=0, stderr="")
+
+        run = mock.MagicMock(side_effect=fake_run)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._write_state(
+                root,
+                {
+                    "deadline": past,
+                    "worker": past,
+                    "retries": app.DEBOUNCE_GENERATION_MAX_RETRIES,
+                },
+            )
+            commands = self._run_trigger(
+                root, debounce_worker=True, run=run
+            )
+            state = self._state(root)
+        self.assertEqual(len(self._timers(commands)), 0)
+        self.assertEqual(len(self._service_starts(commands)), 1)
+        self.assertIsNone(state["deadline"])
+        self.assertIsNone(state["worker"])
+        self.assertEqual(state["retries"], 0)
+
+    def test_retry_does_not_clobber_a_newer_event(self) -> None:
+        # If a newer event replaced the debounce state while the failed
+        # start was being handled, the retry must leave it untouched.
+        past = time.time() - 1.0
+        newer = time.time() + 5.0
+        lock_path = None
+
+        def fake_run(command, **kwargs):
+            if "caelestia-telegram-theme.service" in command:
+                # Simulate a concurrent event landing right now: it wrote
+                # its own deadline and planned its own worker.
+                lock_path.write_text(
+                    json.dumps({"deadline": newer, "worker": newer}),
+                    encoding="utf-8",
+                )
+                # Mimic subprocess.run(check=True) semantics.
+                if kwargs.get("check"):
+                    raise subprocess.CalledProcessError(
+                        1, command, stderr="Failed to enqueue job"
+                    )
+                return mock.Mock(returncode=1, stderr="Failed to enqueue job")
+            return mock.Mock(returncode=0, stderr="")
+
+        run = mock.MagicMock(side_effect=fake_run)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            lock_path = root / "lock"
+            self._write_state(root, {"deadline": past, "worker": past})
+            commands = self._run_trigger(
+                root, debounce_worker=True, run=run
+            )
+            state = self._state(root)
+        self.assertEqual(len(self._service_starts(commands)), 1)
+        # No extra retry timer: the newer event owns the state now.
+        self.assertEqual(len(self._timers(commands)), 0)
+        self.assertEqual(state["deadline"], newer)
+        self.assertEqual(state["worker"], newer)
+        self.assertIsNone(state.get("retries"))
+
+    def test_successful_start_resets_retry_budget(self) -> None:
+        # After a clean start the retry counter is cleared so a future
+        # failure gets the full allowance again.
+        past = time.time() - 1.0
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._write_state(
+                root, {"deadline": past, "worker": past, "retries": 1}
+            )
+            commands = self._run_trigger(root, debounce_worker=True)
+            state = self._state(root)
+        self.assertEqual(len(self._service_starts(commands)), 1)
+        self.assertEqual(len(self._timers(commands)), 0)
+        self.assertIsNone(state["deadline"])
+        self.assertIsNone(state["worker"])
+        self.assertIsNone(state["retries"])
 
 
 class TelegramBinaryDiscoveryTests(unittest.TestCase):
