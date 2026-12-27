@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import io
 import json
 import re
 import subprocess
@@ -1008,6 +1009,103 @@ class WallpaperCompressionTests(unittest.TestCase):
                 self.assertEqual(result.format, "JPEG")
                 self.assertGreater(result.width, 0)
                 self.assertGreater(result.height, 0)
+
+
+class WallpaperIntegrationTests(unittest.TestCase):
+    """End-to-end: real Pillow processes an oversized PNG through generate().
+
+    Only the wallpaper *lookup* is mocked (the Caelestia CLI may not exist
+    in CI); the processing, compression, archiving and validation are all
+    real — no pre-compressed JPEG is fed into the pipeline.
+    """
+
+    def test_generate_bundles_large_wallpaper_into_valid_archive(self) -> None:
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+
+            # A detailed synthetic PNG above Telegram's pixel limit
+            # (7042x4699 > 24 Mi px), built from a fine-grained tile so
+            # the resampler and the JPEG compressor have real content.
+            tile = Image.new("RGB", (256, 256))
+            tile.putdata([
+                ((x * 7 + y * 13) % 256,
+                 (x * 3 + y * 29) % 256,
+                 (x * 11 + y * 5) % 256)
+                for y in range(256)
+                for x in range(256)
+            ])
+            wallpaper_path = root / "wallpaper.png"
+            tile.resize((7042, 4699), Image.Resampling.BILINEAR).save(
+                wallpaper_path, format="PNG"
+            )
+            original = (
+                wallpaper_path.stat().st_mtime_ns,
+                wallpaper_path.stat().st_size,
+            )
+
+            scheme_path = root / "scheme.json"
+            scheme_path.write_text(
+                json.dumps(complete_scheme()), encoding="utf-8"
+            )
+            output_path = root / "current.tdesktop-theme"
+            config = {
+                "scheme_file": str(scheme_path),
+                "output_file": str(output_path),
+                "background": {
+                    "enabled": True,
+                    "blur_radius": 8.0,
+                    "brightness": 0.9,
+                },
+            }
+
+            with (
+                mock.patch.object(app, "load_config", return_value=config),
+                mock.patch.object(
+                    app, "get_wallpaper", return_value=wallpaper_path
+                ),
+                mock.patch.object(app, "save_scheme_md5"),
+            ):
+                result = app.generate()
+
+            self.assertEqual(result, output_path)
+
+            # The archive is a valid ZIP below Telegram's 5 MiB limit.
+            self.assertLessEqual(
+                output_path.stat().st_size, app.MAX_ARCHIVE_SIZE
+            )
+            with zipfile.ZipFile(output_path) as archive:
+                self.assertIsNone(archive.testzip())
+                names = archive.namelist()
+                self.assertIn("colors.tdesktop-theme", names)
+                self.assertIn("background.jpg", names)
+                self.assertTrue(archive.read("colors.tdesktop-theme"))
+                jpeg = archive.read("background.jpg")
+
+            # The bundled background is a real, decodable JPEG within the
+            # pixel and size limits.
+            self.assertLessEqual(len(jpeg), 4 * 1024 * 1024)
+            with Image.open(io.BytesIO(jpeg)) as image:
+                image.load()  # force a full decode, not just the header
+                self.assertEqual(image.format, "JPEG")
+                self.assertLessEqual(
+                    image.width * image.height,
+                    wallpaper.MAX_WALLPAPER_PIXELS,
+                )
+
+            # The finished archive passes the same validation the app
+            # applies before replacing a working theme.
+            app._validate_theme_archive(output_path, "background.jpg")
+
+            # The source wallpaper was not modified by the pipeline.
+            self.assertEqual(
+                original,
+                (
+                    wallpaper_path.stat().st_mtime_ns,
+                    wallpaper_path.stat().st_size,
+                ),
+            )
 
 
 class TriggerDebounceTests(unittest.TestCase):
