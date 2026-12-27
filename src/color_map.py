@@ -460,6 +460,18 @@ COLOR_MAP = {
 }
 
 
+# Targeted transparency overrides. Telegram's theme parser accepts 8-digit
+# hex as RRGGBBAA (the last two digits are the alpha channel, NOT AARRGGBB).
+# msgSelectOverlay is painted over selected messages and media; with an
+# opaque colour the image underneath disappears. The stock Telegram default
+# (#3585d44c) uses alpha 0x4c (~30%), so we keep the Caelestia RGB from the
+# role mapping and only append this alpha channel. Every other colour stays
+# opaque 6-digit hex.
+OVERLAY_ALPHAS = {
+    "msgSelectOverlay": "4c",
+}
+
+
 def normalize_color(value: object, role: str) -> str:
     """Normalise a Caelestia colour to the opaque 6-digit HEX form Telegram expects."""
     if not isinstance(value, str):
@@ -497,5 +509,9 @@ def make_colors(scheme: dict) -> str:
             raise ValueError(
                 f"Scheme is missing all fallback roles for {telegram_key}: {roles}"
             )
+        alpha = OVERLAY_ALPHAS.get(telegram_key)
+        if alpha is not None:
+            # Append the fixed alpha channel: RRGGBBAA order for Telegram.
+            value += alpha
         lines.append(f"{telegram_key}: {value};")
     return "\n".join(lines) + "\n"

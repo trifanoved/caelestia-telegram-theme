@@ -163,6 +163,44 @@ class ColorMapTests(unittest.TestCase):
                     )
                     self.assertIsNotNone(pattern.search(generated))
 
+    def test_msg_select_overlay_keeps_alpha_channel(self) -> None:
+        # Telegram parses 8-digit hex as RRGGBBAA (last two digits are the
+        # alpha channel). The selection overlay must stay semi-transparent
+        # so the selected image remains visible underneath.
+        scheme = complete_scheme()
+        scheme["colours"]["primaryContainer"] = "#285965"
+        generated = app.make_colors(scheme)
+        line = next(
+            line for line in generated.splitlines()
+            if line.startswith("msgSelectOverlay:")
+        )
+        value = line.split(": ")[1].rstrip(";")
+        self.assertRegex(value, r"^#[0-9a-f]{8}$")
+        # RGB comes from the Caelestia role, alpha is the fixed overlay value.
+        self.assertEqual(value[:7], "#285965")
+        self.assertEqual(value[-2:], "4c")
+        # Alpha must not be fully opaque (0xff = 255).
+        self.assertNotEqual(value[-2:], "ff")
+
+    def test_msg_select_overlay_fallback_keeps_alpha(self) -> None:
+        scheme = complete_scheme()
+        scheme["colours"].pop("primaryContainer")
+        scheme["colours"]["secondaryContainer"] = "#abcdef"
+        generated = app.make_colors(scheme)
+        self.assertIn("msgSelectOverlay: #abcdef4c;", generated)
+
+    def test_only_msg_select_overlay_gets_alpha(self) -> None:
+        # Every other theme colour must stay opaque 6-digit hex.
+        generated = app.make_colors(complete_scheme())
+        for line in generated.splitlines():
+            if not line or line.startswith("//"):
+                continue
+            key, value = line.split(": ")
+            if key == "msgSelectOverlay":
+                self.assertRegex(value, r"^#[0-9a-f]{8};$")
+            else:
+                self.assertRegex(value, r"^#[0-9a-f]{6};$")
+
 
 class SchemeChecksumTests(unittest.TestCase):
     def test_checksum_uses_configured_scheme_file(self) -> None:
