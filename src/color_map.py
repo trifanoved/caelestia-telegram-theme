@@ -48,9 +48,13 @@ COLOR_MAP = {
     "sideBarBadgeBgMuted": ("primary", "surfaceTint"),
     "sideBarBadgeFg": ("onPrimary", "onSurface"),
 
-    # Peer name colours: eight distinct accent roles so each peer in the
-    # chat list gets its own hue, mirroring Telegram's default palette.
-    # Falls back to primary when a scheme lacks an accent role.
+    # Peer/member name colours: eight distinct accent roles. Telegram
+    # assigns each group member a colour index; these roles paint the
+    # member's name inside messages, quote/reply block accents, and the
+    # link colour of the coloured reply palette (computeColorIndexValues
+    # / FromNameFg in tdesktop's ui/chat/chat_style.cpp). Chat list
+    # names use dialogsNameFg, not these. Falls back to primary when a
+    # scheme lacks an accent role.
     "historyPeer1NameFg": ("blue", "primary"),
     "historyPeer2NameFg": ("mauve", "primary"),
     "historyPeer3NameFg": ("green", "primary"),
@@ -303,7 +307,10 @@ COLOR_MAP = {
     "emojiPanHeaderFg": ("onSurfaceVariant", "subtext1"),
     "emojiPanHeaderBg": ("surfaceContainerHigh", "surfaceContainer"),
 
-    # Selected text, links, and filenames inside message bubbles
+    # Selected-state text, links, and filenames inside message bubbles,
+    # plus the selected variants of the peer name colours above (the
+    # official palette documents NameFgSelected as "group member name in
+    # a selected message").
     "historyTextInFgSelected": ("onSecondaryContainer", "onSurface"),
     "historyTextOutFgSelected": ("onPrimary", "onPrimaryContainer"),
     "historyLinkInFg": ("primary", "surfaceTint"),
@@ -323,7 +330,16 @@ COLOR_MAP = {
     "historyPeer7NameFgSelected": ("teal", "primary"),
     "historyPeer8NameFgSelected": ("lavender", "primary"),
 
-    # Userpic and call accents
+    # Userpic placeholders and call accents. historyPeer*UserpicBg/Bg2
+    # are the two-stop gradients behind the initials placeholder shown
+    # for peers without a photo; the initials themselves are painted on
+    # top with historyPeerUserpicFg (official palette: "default userpic
+    # initials"). A real photo avatar is never recoloured.
+    # historyPeerArchiveUserpicBg tints the archive folder icon;
+    # historyPeerSavedMessagesBg/Bg2 paint the Saved Messages icon button
+    # (official palette: "saved messages userpic background") — a
+    # decorative gradient, never a user photo. The historyCallArrow*
+    # keys tint the call arrows inside message bubbles.
     "historyPeerUserpicFg": ("onPrimary", "onSurface"),
     "historyPeer1UserpicBg": ("primary", "surfaceTint"),
     "historyPeer2UserpicBg": ("success", "secondary"),
