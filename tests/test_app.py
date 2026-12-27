@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import re
 import sys
 import tempfile
 import threading
@@ -139,6 +140,28 @@ class ColorMapTests(unittest.TestCase):
         generated = app.make_colors(scheme)
         self.assertIn("historyPeer1NameFg: #123456;", generated)
         self.assertIn("historyPeer8NameFgSelected: #123456;", generated)
+
+    def test_userpic_placeholder_keys_are_present(self) -> None:
+        # historyPeer*UserpicBg/Bg2 paint the initials placeholder avatars
+        # (EmptyUserpic), not photo avatars; they must always be emitted.
+        for index in range(1, 9):
+            for suffix in ("UserpicBg", "UserpicBg2"):
+                with self.subTest(key=f"historyPeer{index}{suffix}"):
+                    self.assertIn(
+                        f"historyPeer{index}{suffix}", color_map.COLOR_MAP
+                    )
+        self.assertIn("historyPeerUserpicFg", color_map.COLOR_MAP)
+
+    def test_generated_theme_contains_userpic_placeholder_keys(self) -> None:
+        generated = app.make_colors(complete_scheme())
+        for index in range(1, 9):
+            for suffix in ("UserpicBg", "UserpicBg2"):
+                with self.subTest(key=f"historyPeer{index}{suffix}"):
+                    pattern = re.compile(
+                        rf"^historyPeer{index}{suffix}: #[0-9a-f]{{6}};$",
+                        re.MULTILINE,
+                    )
+                    self.assertIsNotNone(pattern.search(generated))
 
 
 class SchemeChecksumTests(unittest.TestCase):

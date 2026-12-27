@@ -19,7 +19,8 @@ Telegram in sync as the palette or wallpaper changes.
 - Maps Caelestia's Material 3 roles to Telegram Desktop colour keys
   (dialogs, sidebar, messages, menu, notifications, scrollbars, …).
 - Gives each chat-list peer (dialogs 1–8) its own accent colour derived
-  from the scheme, so conversations stay distinguishable.
+  from the scheme, so conversations stay distinguishable (see
+  [Peer accent colours](#peer-accent-colours)).
 - Bundles the current wallpaper into the theme archive (enabled by
   default), optionally blurred and darkened for readability.
 - Validates the archive before atomically replacing the previous one.
@@ -266,6 +267,25 @@ suffix, preserving unrelated CLI configuration. It intentionally preserves:
 - the generated theme file (Telegram may still refer to it);
 - `~/.config/caelestia-telegram-theme/config.json` (if you created one);
 - logs under `~/.local/state/caelestia-telegram-theme/`.
+
+## Peer accent colours
+
+Telegram assigns each peer one of eight accent colours. This theme maps
+them onto the scheme's accent roles:
+
+- `historyPeer1–8NameFg` and `historyPeer1–8NameFgSelected` (peer name
+  colour, including the selected-message variant) use the eight distinct
+  accent roles `blue`, `mauve`, `green`, `peach`, `red`, `sky`, `teal`,
+  `lavender`. These keys paint the peer-colour samples in the colour
+  picker, quote/repost accents in stories, and link colours of selected
+  messages. If a scheme lacks an accent role, the colour falls back to
+  `primary`.
+- `historyPeer1–8UserpicBg`/`UserpicBg2` are **not** photo-avatar
+  backgrounds: in Telegram Desktop they paint the gradient behind the
+  initials placeholder avatar shown when a peer has no photo
+  (`EmptyUserpic`). They are mapped to `primary`/`secondary`/`tertiary`
+  family roles so placeholder avatars follow the scheme, and
+  `historyPeerUserpicFg` (the initials colour) to `onPrimary`.
 
 ## Notes
 
