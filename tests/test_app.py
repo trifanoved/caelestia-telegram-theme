@@ -311,6 +311,18 @@ class ConfigureFlagTests(unittest.TestCase):
             _, trigger = self._run_configure(root, self._base_config(), wallpaper=False)
             trigger.assert_called_once()
 
+    def test_no_rebuild_without_flags_is_non_interactive(self) -> None:
+        # --no-rebuild on its own must not prompt: _run_configure patches
+        # builtins.input to raise, so any prompt would fail this test.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            saved, trigger = self._run_configure(
+                root, self._base_config(), rebuild=False
+            )
+            self.assertTrue(saved["background"]["enabled"])
+            self.assertEqual(saved["background"]["blur_radius"], 6.7)
+            trigger.assert_not_called()
+
 class ConfigValidationTests(unittest.TestCase):
     def _load(self, directory: Path, payload: dict) -> dict:
         path = directory / "config.json"

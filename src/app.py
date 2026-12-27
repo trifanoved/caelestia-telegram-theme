@@ -605,9 +605,10 @@ def configure(
 ) -> None:
     """Configure wallpaper inclusion and processing.
 
-    When any of the keyword arguments is given, the change is applied
-    non-interactively and saved; otherwise the user is asked interactively.
-    ``rebuild=False`` skips the theme-rebuild request.
+    When any of the keyword arguments is given, or ``rebuild`` is False
+    (``--no-rebuild``), the change is applied non-interactively and saved;
+    otherwise the user is asked interactively. ``rebuild=False`` skips the
+    theme-rebuild request.
     """
     if blur is not None and not 0 <= blur <= 100:
         raise ValueError(f"Blur radius must be between 0 and 100, got {blur:g}")
@@ -618,6 +619,7 @@ def configure(
     background = config["background"]
     non_interactive = (
         wallpaper is not None or blur is not None or brightness is not None
+        or not rebuild
     )
 
     def ask_bool(prompt: str, current: bool) -> bool:

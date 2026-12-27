@@ -139,7 +139,7 @@ The command asks for `enabled`, and when enabled also for `blur_radius` and
 `brightness`, and warns if Pillow is missing.
 
 For scripts, the same settings can be applied non-interactively; passing any
-of these flags skips the prompts:
+of these flags — or `--no-rebuild` on its own — skips the prompts:
 
 ```bash
 caelestia-telegram-theme configure --no-wallpaper --no-rebuild
