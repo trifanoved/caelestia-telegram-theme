@@ -485,6 +485,34 @@ class ArchiveGenerationTests(unittest.TestCase):
                 self.assertEqual(archive.namelist(), ["colors.tdesktop-theme"])
                 self.assertIsNone(archive.testzip())
 
+    def test_generate_degrades_to_colors_when_wallpaper_lookup_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            scheme_path = root / "scheme.json"
+            scheme_path.write_bytes(json.dumps(complete_scheme()).encode("utf-8"))
+            output_path = root / "current.tdesktop-theme"
+            config = {
+                "scheme_file": str(scheme_path),
+                "output_file": str(output_path),
+                "background": {"enabled": True},
+            }
+
+            with (
+                mock.patch.object(app, "load_config", return_value=config),
+                mock.patch.object(
+                    app, "get_wallpaper",
+                    side_effect=FileNotFoundError("no wallpaper found"),
+                ),
+                mock.patch.object(app, "save_scheme_md5"),
+            ):
+                result = app.generate()
+
+            # A failed wallpaper lookup must not block colors-only generation.
+            self.assertEqual(result, output_path)
+            with zipfile.ZipFile(output_path) as archive:
+                self.assertEqual(archive.namelist(), ["colors.tdesktop-theme"])
+                self.assertIsNone(archive.testzip())
+
     def test_background_rebuild_preserves_colors_and_replaces_wallpaper(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -515,6 +543,39 @@ class ArchiveGenerationTests(unittest.TestCase):
                 )
                 self.assertEqual(archive.read("background.jpg"), b"new-wallpaper")
                 self.assertIsNone(archive.testzip())
+
+    def test_background_rebuild_failure_keeps_existing_archive(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output_path = root / "current.tdesktop-theme"
+            original_colors = "windowBg: #123456;\n"
+            with zipfile.ZipFile(output_path, "w") as archive:
+                archive.writestr("colors.tdesktop-theme", original_colors)
+                archive.writestr("background.jpg", b"old-wallpaper")
+            before = output_path.read_bytes()
+
+            config = {
+                "output_file": str(output_path),
+                "background": {"enabled": True},
+            }
+            with (
+                mock.patch.object(app, "load_config", return_value=config),
+                mock.patch.object(
+                    app, "get_wallpaper",
+                    side_effect=FileNotFoundError("no wallpaper found"),
+                ),
+            ):
+                result = app.rebuild_background()
+
+            # The failed rebuild must leave the previous archive untouched.
+            self.assertEqual(result, output_path)
+            self.assertEqual(output_path.read_bytes(), before)
+            with zipfile.ZipFile(output_path) as archive:
+                self.assertEqual(
+                    archive.read("colors.tdesktop-theme").decode("utf-8"),
+                    original_colors,
+                )
+                self.assertEqual(archive.read("background.jpg"), b"old-wallpaper")
 
     def test_disabled_background_rebuild_does_not_resolve_wallpaper(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

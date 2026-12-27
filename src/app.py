@@ -65,18 +65,24 @@ def generate(mode: str = "full") -> Path:
         raise ValueError("scheme.json root must be a JSON object")
 
     background_settings = config.get("background", {})
-    wallpaper = get_wallpaper() if background_settings.get("enabled", False) else None
+    wallpaper: Path | None = None
     try:
+        wallpaper = (
+            get_wallpaper()
+            if background_settings.get("enabled", False)
+            else None
+        )
         archive_wallpaper, processed_wallpaper = process_wallpaper(
             wallpaper,
             background_settings,
         )
     except Exception:
-        # Wallpaper processing can fail on corrupt files, missing decoders
-        # or resource limits. Degrade gracefully to a colors-only theme
-        # instead of blocking the whole generation.
+        # Locating or processing the wallpaper can fail (Caelestia CLI
+        # broken, corrupt files, missing decoders, resource limits, ...).
+        # Degrade gracefully to a colors-only theme instead of blocking
+        # the whole generation.
         logging.exception(
-            "Wallpaper processing failed; generating a colors-only theme"
+            "Wallpaper step failed; generating a colors-only theme"
         )
         archive_wallpaper, processed_wallpaper = None, None
 
@@ -164,10 +170,25 @@ def rebuild_background() -> Path:
         )
 
     background_settings = config.get("background", {})
-    wallpaper = get_wallpaper() if background_settings.get("enabled", False) else None
-    archive_filename, processed_data = process_wallpaper(
-        wallpaper, background_settings
-    )
+    try:
+        wallpaper = (
+            get_wallpaper()
+            if background_settings.get("enabled", False)
+            else None
+        )
+        archive_filename, processed_data = process_wallpaper(
+            wallpaper, background_settings
+        )
+    except Exception:
+        # Wallpaper lookup or processing failed (Caelestia CLI error,
+        # corrupt file, missing decoders, ...). Keep the existing archive
+        # untouched so the previous background stays in place; the next
+        # event retries.
+        logging.exception(
+            "Wallpaper step failed; keeping the existing background in %s",
+            output_path,
+        )
+        return output_path
 
     # Build a new ZIP with the updated wallpaper.
     fd, temp_name = tempfile.mkstemp(
