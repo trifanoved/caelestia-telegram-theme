@@ -18,9 +18,9 @@ Telegram in sync as the palette or wallpaper changes.
 
 - Maps Caelestia's Material 3 roles to Telegram Desktop colour keys
   (dialogs, sidebar, messages, menu, notifications, scrollbars, …).
-- Derives Telegram's eight accent colours from the scheme, so group member
-  names, quote/reply accents and the colour-picker samples follow the
-  palette (see [Peer accent colours](#peer-accent-colours)).
+- Derives Telegram's eight accent colours from the scheme, so member names
+  inside messages, quote/reply accents and the coloured reply palette
+  follow the palette (see [Peer accent colours](#peer-accent-colours)).
 - Keeps the message-selection overlay semi-transparent (Telegram reads
   8-digit `RRGGBBAA` colours), so selected photos stay recognisable under
   the highlight.
@@ -189,15 +189,16 @@ temporary file removed — an invalid candidate never replaces a working
 archive.
 
 Rapid successive events (for example, a wallpaper crossfade or a burst of
-palette changes) are **debounced**: each event pushes the restart deadline
-forward in a small state file, but at most one restart is pending at a
-time, and it always runs with the latest state. The debounce window is 3
-seconds and is coordinated through a short-lived `systemd-run` timer unit
-(`--on-active=3` with an explicit `AccuracySec=100ms`, so the fire time
-does not drift into systemd's default one-minute accuracy window). The
-unit is named `caelestia-telegram-debounce-<pid>-<timestamp-ms>` and is
-reaped by `--collect` once finished, so no polling processes are left
-behind.
+palette changes) are **debounced**: each event pushes the generation
+deadline forward in a small state file, but at most one worker is pending
+at a time, and when it fires it always reads the latest deadline — so a
+burst collapses into a single theme rebuild with the latest state. The
+debounce window is 3 seconds and is coordinated through a short-lived
+`systemd-run` timer unit (`--on-active=3` with an explicit
+`AccuracySec=100ms`, so the fire time does not drift into systemd's
+default one-minute accuracy window). The unit is named
+`caelestia-telegram-debounce-<pid>-<timestamp-ms>` and is reaped by
+`--collect` once finished, so no polling processes are left behind.
 
 If scheduling or starting the worker fails, the failure is logged and the
 event is not lost: the trigger re-arms a replacement worker through an
@@ -211,11 +212,15 @@ written twice in parallel. Every external event also bumps a revision
 counter in the debounce state; a running generation re-checks that counter
 when it finishes and, if newer events arrived during the build, queues
 exactly one catch-up generation through the same debounce protocol —
-whether the build succeeded or failed (failures retry with the same
-bounded budget). A worker never starts a second generation while one is
-in flight; the running generation picks the pending state up at the end.
-The last event therefore always reaches the archive, and quiet
-follow-up generations stop the chain (no generation loops).
+whether the build succeeded or failed. A worker never starts a second
+generation while one is in flight; the running generation picks the
+pending state up at the end, so an event that arrived mid-build is not
+silently dropped. This is a bounded guarantee, not an absolute one:
+repeated scheduling or start failures are retried within the same budget
+(2 attempts) and, once exhausted, are reported with a clear error log and
+the pending deadline is cleared — the archive then keeps the last
+successfully built state until the next Caelestia event starts a fresh
+attempt. Quiet follow-up generations stop the chain (no generation loops).
 
 > **Note:** The systemd unit passes `${CAELESTIA_MODE:-full}` to the generator.
 > `trigger()` sets this environment variable dynamically based on the MD5 check,
@@ -269,17 +274,18 @@ systemctl --user list-units 'caelestia-telegram-debounce-*' --all
 ### `status` diagnostics
 
 The `Wallpaper:` line in `status` describes what the archive **actually**
-contains, not what the configuration wants. It distinguishes eight states:
-
-- wallpaper bundled, matching the config (shows the active blur/brightness);
-- wallpaper enabled in config but missing from the archive (the last
-  generation may have failed — check the log);
-- wallpaper disabled and absent (Telegram keeps its own background);
-- wallpaper disabled but still present in the archive (stale; regenerate);
-- archive not generated yet;
-- archive corrupted (not a valid ZIP, a damaged member, or an unsupported
-  compression method);
-- archive invalid (missing `colors.tdesktop-theme`).
+contains, not what the configuration wants. Depending on the real archive
+it reports, among other things: the wallpaper bundled with its active
+blur/brightness; a wallpaper enabled in config but missing from the
+archive (the last generation may have failed — check the log); a wallpaper
+disabled and absent (Telegram keeps its own background); a stale wallpaper
+(disabled but still present — regenerate); an archive that is not
+generated yet, corrupted (invalid ZIP, damaged member or unsupported
+compression method) or invalid (missing `colors.tdesktop-theme`). When a
+wallpaper is bundled, its image is additionally checked for
+decodability: a damaged or unrecognisable image is reported as such, and
+without Pillow the check is explicitly reported as not verified rather
+than assumed to pass.
 
 `status` only ever reads the archive — it never repairs it and never
 raises a traceback on a broken file. If a wallpaper generation failed,
@@ -351,16 +357,18 @@ them onto the scheme's accent roles:
 - `historyPeer1–8NameFg` and `historyPeer1–8NameFgSelected` (peer name
   colour, including the selected-message variant) use the eight distinct
   accent roles `blue`, `mauve`, `green`, `peach`, `red`, `sky`, `teal`,
-  `lavender`. These keys paint the peer-colour samples in the colour
-  picker, quote/repost accents in stories, and link colours of selected
-  messages. If a scheme lacks an accent role, the colour falls back to
-  `primary`.
+  `lavender`. These keys paint the member's name inside messages, the
+  quote/reply block accents and the link colours of the coloured reply
+  palette; chat-list names use a different key and are not affected. If a
+  scheme lacks an accent role, the colour falls back to `primary`.
 - `historyPeer1–8UserpicBg`/`UserpicBg2` are **not** photo-avatar
-  backgrounds: in Telegram Desktop they paint the gradient behind the
-  initials placeholder avatar shown when a peer has no photo
-  (`EmptyUserpic`). They are mapped to `primary`/`secondary`/`tertiary`
-  family roles so placeholder avatars follow the scheme, and
-  `historyPeerUserpicFg` (the initials colour) to `onPrimary`.
+  backgrounds: in Telegram Desktop they paint the two-stop gradient behind
+  the initials placeholder avatar shown when a peer has no photo
+  (`EmptyUserpic`); a real photo avatar is never recoloured. They are
+  mapped to scheme roles — the `primary`/`secondary`/`tertiary` families
+  plus `success`/`error` and dim variants — so placeholder avatars follow
+  the scheme, and `historyPeerUserpicFg` (the initials colour) to
+  `onPrimary`.
 
 ## Notes
 
@@ -387,18 +395,19 @@ Run the standard-library test suite from the project root:
 python3 -m unittest discover -s tests -v
 ```
 
-The suite contains 93 tests covering colour generation and validation,
+The suite contains 96 tests covering colour generation and validation,
 peer accent colours, the semi-transparent selection overlay, configured
 scheme checksums, Telegram executable discovery (including Snap and
 Flatpak), archive generation, disabled wallpaper handling, oversized image
 compression, trigger debouncing and event/generation race conditions
 (scheduling-failure re-arms, mid-generation events, bounded catch-up
-retries, concurrent generations), archive-corruption rejection (CRC
-damage, unsupported compression, invalid wallpaper images), `status`
-archive diagnostics, an end-to-end generation with a real oversized
-wallpaper, and `configure` flags. CI runs the suite on Python 3.10 and
-3.12 and gates merges with `ruff check` (see `ruff.toml`). Pillow is
-installed by the CI workflow for the image-processing tests.
+retries, concurrent generations, the full missed-worker catch-up
+sequence), archive-corruption rejection (CRC damage, unsupported
+compression, invalid wallpaper images), `status` archive diagnostics
+including the wallpaper image decode check, an end-to-end generation with
+a real oversized wallpaper, and `configure` flags. CI runs the suite on
+Python 3.10 and 3.12 and gates merges with `ruff check` (see `ruff.toml`).
+Pillow is installed by the CI workflow for the image-processing tests.
 
 ## License
 
