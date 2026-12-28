@@ -5,9 +5,10 @@ from __future__ import annotations
 
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
+import sys
+from pathlib import Path
 
 HOME = Path.home()
 DATA = Path(os.environ.get("XDG_DATA_HOME", HOME / ".local/share"))
@@ -18,7 +19,6 @@ APP_DIR = DATA / "caelestia-telegram-theme"
 CLI_CONFIG = CONFIG / "caelestia/cli.json"
 LAUNCHER = HOME / ".local/bin/caelestia-telegram-theme"
 HOOK = str(LAUNCHER) + " trigger"
-TELEGRAM_BINARY = Path("/usr/bin/Telegram")
 PILLOW_PACKAGE = "python-pillow"
 
 
@@ -97,16 +97,19 @@ def ensure_pillow() -> bool:
 
 
 def install_app() -> None:
-    source = PROJECT / "src/app.py"
-    if not source.is_file():
+    source_dir = PROJECT / "src"
+    if not (source_dir / "app.py").is_file():
         raise SystemExit(
-            f"Could not find {source}. Run install.py from the project root."
+            f"Could not find {source_dir / 'app.py'}. "
+            "Run install.py from the project root."
         )
 
     APP_DIR.mkdir(parents=True, exist_ok=True)
-    target = APP_DIR / "app.py"
-    shutil.copy2(source, target)
-    target.chmod(0o755)
+    for source in sorted(source_dir.glob("*.py")):
+        target = APP_DIR / source.name
+        shutil.copy2(source, target)
+        # Only the entry point needs to be executable; helper modules do not.
+        target.chmod(0o755 if source.name == "app.py" else 0o644)
 
 
 def install_launcher() -> None:
@@ -124,12 +127,12 @@ def install_unit() -> None:
     unit.parent.mkdir(parents=True, exist_ok=True)
     unit.write_text(
         "[Unit]\n"
-        "Description=Generate and apply the Caelestia Telegram Desktop theme\n"
+        "Description=Generate the Caelestia Telegram Desktop theme\n"
         "After=graphical-session.target\n"
         "\n"
         "[Service]\n"
         "Type=oneshot\n"
-        "ExecStart=%h/.local/bin/caelestia-telegram-theme update\n"
+        f'ExecStart=/bin/bash -c \'exec /usr/bin/python3 "{APP_DIR / "app.py"}" generate --mode "$${{CAELESTIA_MODE:-full}}"\'\n'
         "TimeoutStartSec=60\n"
         "Environment=PYTHONUNBUFFERED=1\n"
         "\n"
@@ -144,7 +147,9 @@ def merge_hooks() -> None:
         try:
             cli = json.loads(CLI_CONFIG.read_text(encoding="utf-8"))
         except json.JSONDecodeError as exc:
-            raise SystemExit(f"{CLI_CONFIG} contains invalid JSON: {exc}")
+            raise SystemExit(
+                f"{CLI_CONFIG} contains invalid JSON: {exc}"
+            ) from exc
         if not isinstance(cli, dict):
             raise SystemExit(f"{CLI_CONFIG} must contain a JSON object.")
     else:
@@ -166,16 +171,18 @@ def merge_hooks() -> None:
 
 
 def main() -> int:
-    require("python3", "Install Python 3.")
+    require("python3", "Install Python 3.10 or newer.")
+    # Intentional runtime guard: keep the friendly message for old interpreters
+    # even though the project targets 3.10+.
+    if sys.version_info < (3, 10):  # noqa: UP036
+        raise SystemExit(
+            f"Python 3.10 or newer is required (found {sys.version.split()[0]})."
+        )
     require("systemctl", "Install systemd.")
     require("caelestia", "Make sure caelestia-cli is installed and available in PATH.")
 
-    if not TELEGRAM_BINARY.exists():
-        raise SystemExit(
-            "Could not find /usr/bin/Telegram. "
-            "Edit config.json after installation if your binary is elsewhere."
-        )
-
+    # Telegram is not needed to generate or hot-reload the theme file.
+    # The app auto-detects common binary names for the optional `update` command.
     pillow_ok = ensure_pillow()
 
     install_app()
@@ -193,7 +200,7 @@ def main() -> int:
     print("  2. In Telegram, import the generated current.tdesktop-theme once:")
     print("       Settings -> Chat Settings -> Choose from file")
     print("  3. Keep Telegram open; subsequent Caelestia palette/wallpaper changes")
-    print("     will regenerate the same file and restart Telegram automatically.")
+    print("     will regenerate the same file; Telegram reloads the theme automatically.")
 
     if not pillow_ok:
         print("\nWarning: Pillow is missing. The default configuration enables")
