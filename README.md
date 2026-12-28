@@ -216,8 +216,9 @@ whether the build succeeded or failed. A worker never starts a second
 generation while one is in flight; the running generation picks the
 pending state up at the end, so an event that arrived mid-build is not
 silently dropped. This is a bounded guarantee, not an absolute one:
-repeated scheduling or start failures are retried within the same budget
-(2 attempts) and, once exhausted, are reported with a clear error log and
+repeated scheduling or start failures are retried within the same budget —
+up to two retries after the initial attempt (three attempts maximum) — and,
+once exhausted, are reported with a clear error log and
 the pending deadline is cleared — the archive then keeps the last
 successfully built state until the next Caelestia event starts a fresh
 attempt. Quiet follow-up generations stop the chain (no generation loops).
@@ -280,8 +281,9 @@ blur/brightness; a wallpaper enabled in config but missing from the
 archive (the last generation may have failed — check the log); a wallpaper
 disabled and absent (Telegram keeps its own background); a stale wallpaper
 (disabled but still present — regenerate); an archive that is not
-generated yet, corrupted (invalid ZIP, damaged member or unsupported
-compression method) or invalid (missing `colors.tdesktop-theme`). When a
+generated yet, corrupted (invalid ZIP, damaged member, damaged compressed
+data or unsupported compression method) or invalid (missing
+`colors.tdesktop-theme`). When a
 wallpaper is bundled, its image is additionally checked for
 decodability: a damaged or unrecognisable image is reported as such, and
 without Pillow the check is explicitly reported as not verified rather
@@ -395,7 +397,7 @@ Run the standard-library test suite from the project root:
 python3 -m unittest discover -s tests -v
 ```
 
-The suite contains 97 tests covering colour generation and validation,
+The suite contains 99 tests covering colour generation and validation,
 peer accent colours, the semi-transparent selection overlays (photos,
 stickers, shared-files rows), configured
 scheme checksums, Telegram executable discovery (including Snap and
@@ -403,9 +405,10 @@ Flatpak), archive generation, disabled wallpaper handling, oversized image
 compression, trigger debouncing and event/generation race conditions
 (scheduling-failure re-arms, mid-generation events, bounded catch-up
 retries, concurrent generations, the full missed-worker catch-up
-sequence), archive-corruption rejection (CRC damage, unsupported
-compression, invalid wallpaper images), `status` archive diagnostics
-including the wallpaper image decode check, an end-to-end generation with
+sequence), archive-corruption rejection (CRC damage, damaged DEFLATE
+streams, unsupported compression, invalid wallpaper images), `status`
+archive diagnostics including the wallpaper image decode check, an
+end-to-end generation with
 a real oversized wallpaper, and `configure` flags. CI runs the suite on
 Python 3.10 and 3.12 and gates merges with `ruff check` (see `ruff.toml`).
 Pillow is installed by the CI workflow for the image-processing tests.
