@@ -21,9 +21,9 @@ Telegram in sync as the palette or wallpaper changes.
 - Derives Telegram's eight accent colours from the scheme, so member names
   inside messages, quote/reply accents and the coloured reply palette
   follow the palette (see [Peer accent colours](#peer-accent-colours)).
-- Keeps the message-selection overlay semi-transparent (Telegram reads
-  8-digit `RRGGBBAA` colours), so selected photos stay recognisable under
-  the highlight.
+- Keeps the selection overlays semi-transparent (Telegram reads 8-digit
+  `RRGGBBAA` colours), so selected photos and stickers stay recognisable
+  under the highlight.
 - Bundles the current wallpaper into the theme archive (enabled by
   default), optionally blurred and darkened for readability.
 - Validates the archive before atomically replacing the previous one.
@@ -395,8 +395,9 @@ Run the standard-library test suite from the project root:
 python3 -m unittest discover -s tests -v
 ```
 
-The suite contains 96 tests covering colour generation and validation,
-peer accent colours, the semi-transparent selection overlay, configured
+The suite contains 97 tests covering colour generation and validation,
+peer accent colours, the semi-transparent selection overlays (photos,
+stickers, shared-files rows), configured
 scheme checksums, Telegram executable discovery (including Snap and
 Flatpak), archive generation, disabled wallpaper handling, oversized image
 compression, trigger debouncing and event/generation race conditions

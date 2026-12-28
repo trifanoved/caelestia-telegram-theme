@@ -207,17 +207,48 @@ class ColorMapTests(unittest.TestCase):
         generated = app.make_colors(scheme)
         self.assertIn("msgSelectOverlay: #abcdef4c;", generated)
 
-    def test_only_msg_select_overlay_gets_alpha(self) -> None:
-        # Every other theme colour must stay opaque 6-digit hex.
+    def test_sticker_and_overview_overlays_keep_alpha_channel(self) -> None:
+        # Selected stickers (msgStickerOverlay) and the shared-files row
+        # fill (overviewPhotoSelectOverlay) are translucent overlays in
+        # stock Telegram (#358cd47f and #40ace333): painted opaque they
+        # would hide the sticker/row underneath, exactly like the photo
+        # selection overlay did.  Each keeps its Caelestia RGB and only
+        # appends the stock alpha channel.
+        scheme = complete_scheme()
+        scheme["colours"]["primaryContainer"] = "#285965"
+        generated = app.make_colors(scheme)
+        values = {
+            line.split(":")[0]: line.split(": ")[1].rstrip(";")
+            for line in generated.splitlines()
+            if line and not line.startswith("//")
+        }
+        self.assertRegex(values["msgStickerOverlay"], r"^#[0-9a-f]{8}$")
+        self.assertEqual(values["msgStickerOverlay"][:7], "#285965")
+        self.assertEqual(values["msgStickerOverlay"][-2:], "7f")
+        self.assertRegex(values["overviewPhotoSelectOverlay"], r"^#[0-9a-f]{8}$")
+        self.assertEqual(values["overviewPhotoSelectOverlay"][-2:], "33")
+
+    def test_only_overlay_keys_get_alpha(self) -> None:
+        # Only the three translucent-overlay keys may carry an alpha
+        # channel; every other theme colour must stay opaque 6-digit hex.
+        expected_alphas = {
+            "msgSelectOverlay": "4c",
+            "msgStickerOverlay": "7f",
+            "overviewPhotoSelectOverlay": "33",
+        }
         generated = app.make_colors(complete_scheme())
+        seen_overlays = set()
         for line in generated.splitlines():
             if not line or line.startswith("//"):
                 continue
             key, value = line.split(": ")
-            if key == "msgSelectOverlay":
+            if key in expected_alphas:
+                seen_overlays.add(key)
                 self.assertRegex(value, r"^#[0-9a-f]{8};$")
+                self.assertEqual(value[-3:-1], expected_alphas[key])
             else:
                 self.assertRegex(value, r"^#[0-9a-f]{6};$")
+        self.assertEqual(seen_overlays, set(expected_alphas))
 
 
 class SchemeChecksumTests(unittest.TestCase):

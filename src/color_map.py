@@ -478,13 +478,19 @@ COLOR_MAP = {
 
 # Targeted transparency overrides. Telegram's theme parser accepts 8-digit
 # hex as RRGGBBAA (the last two digits are the alpha channel, NOT AARRGGBB).
-# msgSelectOverlay is painted over selected messages and media; with an
-# opaque colour the image underneath disappears. The stock Telegram default
-# (#3585d44c) uses alpha 0x4c (~30%), so we keep the Caelestia RGB from the
-# role mapping and only append this alpha channel. Every other colour stays
-# opaque 6-digit hex.
+# These keys are painted as translucent overlays *over* selected content,
+# so with an opaque colour the image underneath disappears.  Stock Telegram
+# defaults use their own alpha per key (msgSelectOverlay #358cd44c,
+# msgStickerOverlay #358cd47f, overviewPhotoSelectOverlay #40ace333), so we
+# keep the Caelestia RGB from the role mapping and only append the stock
+# alpha channel.  Every other colour stays opaque 6-digit hex.
 OVERLAY_ALPHAS = {
+    # Media parts of selected messages (photos, videos, …).
     "msgSelectOverlay": "4c",
+    # Selected sticker messages.
+    "msgStickerOverlay": "7f",
+    # Selected rows in the shared photos/videos/links panel.
+    "overviewPhotoSelectOverlay": "33",
 }
 
 
