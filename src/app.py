@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import fcntl
 import hashlib
+import io
 import json
 import logging
 import os
@@ -23,6 +24,7 @@ from color_map import make_colors
 from config import (
     APP_STATE,
     CONFIG_FILE,
+    GENERATE_LOCK_FILE,
     LOCK_FILE,
     LOG_FILE,
     load_config,
@@ -38,20 +40,56 @@ from wallpaper import (
 MAX_ARCHIVE_SIZE = 5 * 1024 * 1024
 
 
+def _image_payload_is_valid(data: bytes) -> bool | None:
+    """Check that ``data`` forms a decodable image.
+
+    Returns ``True``/``False`` when Pillow is available, or ``None`` when it
+    is not (the check is then skipped rather than guessed).  Pillow reports
+    unidentified, corrupt or truncated images through ``OSError`` subclasses
+    (``UnidentifiedImageError``, ``"Truncated File Read"``), so catching
+    ``OSError`` here is a targeted decoder check, not blanket suppression.
+    """
+    try:
+        from PIL import Image
+    except ImportError:
+        return None
+    try:
+        with Image.open(io.BytesIO(data)) as image:
+            image.verify()
+    except OSError:
+        return False
+    return True
+
+
 def _validate_theme_archive(
     archive_path: Path, wallpaper_name: str | None
 ) -> None:
     """Validate a freshly written theme archive before it replaces a working one.
 
-    Checks ZIP integrity, the presence of ``colors.tdesktop-theme``, whether
-    the wallpaper file is present exactly as required by the background
-    settings (``wallpaper_name`` is ``None`` when the wallpaper is disabled),
-    and the 5 MiB Telegram size limit.  Raises ``RuntimeError`` on the first
-    problem; callers are responsible for removing the temporary file, which
-    leaves the previous archive untouched.
+    Checks the 5 MiB Telegram size limit, ZIP integrity, the presence of
+    ``colors.tdesktop-theme``, whether the wallpaper file is present exactly
+    as required by the background settings (``wallpaper_name`` is ``None``
+    when the wallpaper is disabled) and that the bundled wallpaper is a
+    decodable image.  Raises ``RuntimeError`` on the first problem; callers
+    are responsible for removing the temporary file, which leaves the
+    previous archive untouched.
     """
+    archive_size = archive_path.stat().st_size
+    if archive_size > MAX_ARCHIVE_SIZE:
+        raise RuntimeError(
+            f"Generated theme is too large: {archive_size / (1024 * 1024):.2f} MiB "
+            f"(limit: {MAX_ARCHIVE_SIZE / (1024 * 1024):.2f} MiB)"
+        )
+
     with zipfile.ZipFile(archive_path, "r") as archive:
-        bad = archive.testzip()
+        try:
+            bad = archive.testzip()
+        except NotImplementedError as exc:
+            # zipfile raises this for members whose compression method it
+            # cannot decode; such an archive must never replace a working one.
+            raise RuntimeError(
+                "Generated archive uses an unsupported compression method"
+            ) from exc
         if bad:
             raise RuntimeError(f"Generated archive failed validation: {bad}")
 
@@ -68,16 +106,115 @@ def _validate_theme_archive(
         if wallpaper_name is None and "background.jpg" in names:
             raise RuntimeError("Wallpaper should not be present when disabled")
 
-    archive_size = archive_path.stat().st_size
-    if archive_size > MAX_ARCHIVE_SIZE:
-        raise RuntimeError(
-            f"Generated theme is too large: {archive_size / (1024 * 1024):.2f} MiB "
-            f"(limit: {MAX_ARCHIVE_SIZE / (1024 * 1024):.2f} MiB)"
-        )
+        if wallpaper_name is not None:
+            # testzip() already read every member, so this read is safe.
+            if _image_payload_is_valid(archive.read(wallpaper_name)) is False:
+                raise RuntimeError(
+                    f"Generated wallpaper {wallpaper_name} is not a valid image"
+                )
 
 
 def generate(mode: str = "full") -> Path:
-    """Generate the Caelestia Telegram theme archive.
+    """Generate the theme archive, serialised against other generations.
+
+    Holds the generation lock for the whole run so two generations can never
+    write the same archive concurrently.  Snapshots the external-event
+    revision before building and, once the archive is in place, re-checks it:
+    any Caelestia event that arrived during this run queues exactly one
+    catch-up generation (through the standard debounce protocol) so the last
+    state always reaches the archive — including when this run failed.
+    """
+    GENERATE_LOCK_FILE.parent.mkdir(parents=True, exist_ok=True)
+    with GENERATE_LOCK_FILE.open("a+", encoding="utf-8") as gen_lock:
+        fcntl.flock(gen_lock.fileno(), fcntl.LOCK_EX)
+        rev_start = _current_revision()
+        generation_ok = False
+        try:
+            result = _generate_once(mode)
+            generation_ok = True
+            return result
+        finally:
+            # Still under the generation lock: no event can slip between the
+            # revision check and the lock release unnoticed (see
+            # _catch_up_after_generation).
+            _catch_up_after_generation(rev_start, generation_ok)
+
+
+def _current_revision() -> int:
+    """Read the external-event revision counter (``0`` when unset)."""
+    with LOCK_FILE.open("a+", encoding="utf-8") as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        state = _read_debounce_state(lock)
+        rev = state.get("rev")
+        if not isinstance(rev, int) or isinstance(rev, bool):
+            return 0
+        return rev
+
+
+def _catch_up_after_generation(rev_start: int, generation_ok: bool) -> None:
+    """Queue one catch-up generation if newer events arrived during this run.
+
+    Runs while the caller still holds the generation lock.  Every external
+    event bumps the ``rev`` counter under the debounce lock, so comparing it
+    against the snapshot taken before the build is an exact test for "new
+    state appeared while we were working":
+
+    * no new events — nothing to do (and a successful run refreshes the
+      retry budget);
+    * new events and this run succeeded — queue exactly one catch-up; the
+      debounce protocol collapses it with any further events;
+    * new events and this run failed — queue one bounded retry instead of
+      dropping the pending state; once the retry budget is exhausted, give
+      up with a clear error so the next Caelestia event starts fresh.
+
+    The catch-up itself is scheduled outside the generation lock, reusing
+    ``_trigger_debounce_event`` so it gets the same single-worker, bounded
+    retry behaviour as a normal event.  Because the catch-up bumps ``rev``
+    again, a quiet follow-up generation sees no further changes and stops:
+    there is no infinite generation loop.
+    """
+    LOCK_FILE.parent.mkdir(parents=True, exist_ok=True)
+    with LOCK_FILE.open("a+", encoding="utf-8") as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        state = _read_debounce_state(lock)
+        rev = state.get("rev")
+        if not isinstance(rev, int) or isinstance(rev, bool):
+            rev = 0
+        if rev <= rev_start:
+            if generation_ok and state.get("retries") is not None:
+                # A clean generation restores the full retry budget.
+                state["retries"] = None
+                _write_debounce_state(lock, state)
+            return
+
+        if not generation_ok:
+            retries = state.get("retries")
+            if not isinstance(retries, int) or isinstance(retries, bool):
+                retries = 0
+            if retries >= DEBOUNCE_GENERATION_MAX_RETRIES:
+                logging.error(
+                    "Theme generation failed with newer events pending %d "
+                    "time(s); giving up the catch-up until the next Caelestia "
+                    "event. Check manager.log.",
+                    DEBOUNCE_GENERATION_MAX_RETRIES,
+                )
+                # Clear the pending deadline as well: an orphaned deadline
+                # with no worker behind it would never be consumed, and the
+                # next Caelestia event must start from a clean state.
+                _write_debounce_state(
+                    lock, {"deadline": None, "worker": None, "retries": 0}
+                )
+                return
+            state["retries"] = retries + 1
+        else:
+            state["retries"] = None
+        _write_debounce_state(lock, state)
+
+    _trigger_debounce_event()
+
+
+def _generate_once(mode: str = "full") -> Path:
+    """Generate the Caelestia Telegram theme archive (one run, no locking).
 
     Args:
         mode: ``"full"`` regenerates colors + wallpaper;
@@ -512,10 +649,28 @@ def _read_debounce_state(lock) -> dict:
 
 
 def _write_debounce_state(lock, state: dict) -> None:
-    """Write the debounce state while the caller holds the flock."""
+    """Merge ``state`` into the persisted debounce state (caller holds flock).
+
+    The merge is deliberate: callers pass only the keys they change, and
+    keys they do not mention (notably the ``rev`` revision counter that
+    generations rely on to detect events arriving mid-build) must survive
+    untouched.
+    """
+    lock.seek(0)
+    text = lock.read().strip()
+    merged: dict = {}
+    if text:
+        try:
+            existing = json.loads(text)
+            if isinstance(existing, dict):
+                merged = existing
+        except json.JSONDecodeError:
+            # Leftover state from an older version: replace it wholesale.
+            pass
+    merged.update(state)
     lock.seek(0)
     lock.truncate()
-    lock.write(json.dumps(state))
+    lock.write(json.dumps(merged))
     lock.flush()
 
 
@@ -568,16 +723,21 @@ def _schedule_debounce_worker(delay: float) -> bool:
 def _trigger_debounce_event() -> None:
     """Record a Caelestia event and keep at most one worker pending.
 
-    Every event pushes the debounce deadline forward. The already
-    scheduled worker re-reads the deadline when it fires, so a burst of
-    events collapses into a single final rebuild without spawning extra
-    timers and without losing the last event's state.
+    Every event pushes the debounce deadline forward and bumps the ``rev``
+    revision counter (the generations use it to detect events that arrived
+    while they were running). The already scheduled worker re-reads the
+    deadline when it fires, so a burst of events collapses into a single
+    final rebuild without spawning extra timers and without losing the
+    last event's state.
     """
     now = time.time()
     deadline = now + DEBOUNCE_SECONDS
     with LOCK_FILE.open("a+", encoding="utf-8") as lock:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
         state = _read_debounce_state(lock)
+        rev = state.get("rev")
+        if not isinstance(rev, int) or isinstance(rev, bool):
+            rev = 0
         worker_at = state.get("worker")
         worker_pending = (
             isinstance(worker_at, (int, float))
@@ -589,22 +749,84 @@ def _trigger_debounce_event() -> None:
             # the end of the debounce window.
             worker_at = deadline
         _write_debounce_state(
-            lock, {"deadline": deadline, "worker": worker_at}
+            lock,
+            {"deadline": deadline, "worker": worker_at, "rev": rev + 1},
         )
 
     if worker_pending:
         return
 
     # Schedule outside the lock: the worker re-reads the state file when
-    # it fires. If scheduling fails, drop the marker so the next event
-    # retries immediately instead of waiting for the grace period.
+    # it fires. If scheduling fails, re-arm with a bounded retry: a newer
+    # event may have extended the deadline while this scheduling attempt
+    # was in flight, and simply dropping the marker would orphan it.
     if not _schedule_debounce_worker(DEBOUNCE_SECONDS):
+        _rearm_worker_after_failure(worker_at)
+
+
+def _rearm_worker_after_failure(worker_marker) -> bool:
+    """Re-arm a worker after a failed ``systemd-run`` scheduling attempt.
+
+    A scheduling failure must not orphan the pending deadline: while this
+    attempt was in flight, a newer event may have extended the deadline in
+    the state file (relying on this worker marker to be scheduled). So the
+    handler re-reads the state and, when the marker still belongs to the
+    failed attempt, schedules a replacement worker for whatever deadline is
+    pending now — instead of just dropping the marker.
+
+    The retry chain shares the ``retries`` budget with generation-start
+    failures and is bounded by ``DEBOUNCE_GENERATION_MAX_RETRIES``: once
+    exhausted the pending deadline is cleared with a clear error log, so no
+    unhandled deadline remains and the next Caelestia event starts fresh.
+    If the marker no longer matches, a newer attempt or event owns the
+    state and is left untouched.
+
+    Returns True when a replacement worker was scheduled successfully.
+    """
+    while True:
         with LOCK_FILE.open("a+", encoding="utf-8") as lock:
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
             state = _read_debounce_state(lock)
-            if state.get("worker") == worker_at:
+            if state.get("worker") != worker_marker:
+                # A newer attempt or event owns the state now: leave its
+                # marker and deadline alone.
+                logging.info(
+                    "Skipping the worker re-arm: the debounce state now "
+                    "belongs to a newer event or attempt."
+                )
+                return False
+            deadline = state.get("deadline")
+            if not isinstance(deadline, (int, float)) or isinstance(deadline, bool):
+                # Nothing pending anywhere: just drop this stale marker.
                 state["worker"] = None
                 _write_debounce_state(lock, state)
+                return False
+            retries = state.get("retries")
+            if not isinstance(retries, int) or isinstance(retries, bool):
+                retries = 0
+            if retries >= DEBOUNCE_GENERATION_MAX_RETRIES:
+                logging.error(
+                    "Worker scheduling failed %d time(s); giving up until "
+                    "the next Caelestia event (pending deadline dropped). "
+                    "Check manager.log and systemd-run.",
+                    DEBOUNCE_GENERATION_MAX_RETRIES,
+                )
+                _write_debounce_state(
+                    lock, {"deadline": None, "worker": None, "retries": 0}
+                )
+                return False
+            retries += 1
+            retry_at = time.time() + DEBOUNCE_GENERATION_RETRY_SECONDS
+            _write_debounce_state(
+                lock,
+                {"deadline": deadline, "worker": retry_at, "retries": retries},
+            )
+
+        worker_marker = retry_at
+        if _schedule_debounce_worker(DEBOUNCE_GENERATION_RETRY_SECONDS):
+            return True
+        # The replacement scheduling failed too: loop and re-arm again,
+        # still bounded by the retry budget.
 
 
 def _run_debounce_worker() -> None:
@@ -652,15 +874,11 @@ def _run_debounce_worker() -> None:
 
     if reschedule_after is not None:
         if not _schedule_debounce_worker(reschedule_after):
-            # Rescheduling failed: drop the worker marker (only if it still
-            # matches what this worker wrote) so the next event retries
-            # immediately instead of waiting out the grace period.
-            with LOCK_FILE.open("a+", encoding="utf-8") as lock:
-                fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-                state = _read_debounce_state(lock)
-                if state.get("worker") == deadline:
-                    state["worker"] = None
-                    _write_debounce_state(lock, state)
+            # Rescheduling failed: re-arm with the same bounded,
+            # ownership-checked protocol — a newer event may have extended
+            # the deadline while this attempt was in flight, and simply
+            # dropping the marker would orphan it.
+            _rearm_worker_after_failure(deadline)
         return
 
     try:
@@ -726,18 +944,44 @@ def _retry_generation_after_failure(deadline: float) -> None:
         )
 
     if not _schedule_debounce_worker(DEBOUNCE_GENERATION_RETRY_SECONDS):
-        # The retry could not be scheduled either: drop the worker marker
-        # so the next event retries instead of waiting out the grace period.
-        with LOCK_FILE.open("a+", encoding="utf-8") as lock:
-            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-            state = _read_debounce_state(lock)
-            if state.get("worker") == retry_at:
-                state["worker"] = None
-                _write_debounce_state(lock, state)
+        # The retry could not be scheduled either: hand over to the same
+        # bounded, ownership-checked re-arm protocol.
+        _rearm_worker_after_failure(retry_at)
+
+
+def _generation_lock_held() -> bool:
+    """Check (non-blocking) whether a theme generation is currently running.
+
+    Returns True when another process holds the generation lock.  The check
+    is advisory: the authoritative serialisation is the flock held by
+    ``generate()`` itself.
+    """
+    GENERATE_LOCK_FILE.parent.mkdir(parents=True, exist_ok=True)
+    with GENERATE_LOCK_FILE.open("a+", encoding="utf-8") as gen_lock:
+        try:
+            fcntl.flock(gen_lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        return False
 
 
 def _start_theme_generation() -> None:
-    """Start the theme service in the mode matching the current state."""
+    """Start the theme service in the mode matching the current state.
+
+    When a generation is already in progress the start request is skipped:
+    systemd would merge it into the running transaction and the event
+    would be silently lost.  The running generation re-checks the event
+    revision when it finishes (``_catch_up_after_generation``) and queues
+    exactly one catch-up if newer events arrived, so nothing is dropped.
+    """
+    if _generation_lock_held():
+        logging.info(
+            "A theme generation is already in progress; skipping this "
+            "start request — the running generation will pick up any "
+            "newer state when it finishes."
+        )
+        return
+
     # Auto-detect whether colors changed by comparing scheme.json MD5
     # against the last stored snapshot.
     current_md5 = scheme_md5()
@@ -838,6 +1082,11 @@ def _archive_wallpaper_status(output_path: Path, background: dict) -> str:
             names = set(archive.namelist()) if bad is None else set()
     except zipfile.BadZipFile:
         return "archive is corrupted (not a valid ZIP); regenerate the theme"
+    except NotImplementedError:
+        return (
+            "archive uses an unsupported compression method; "
+            "regenerate the theme"
+        )
     except OSError:
         return "archive is not readable; regenerate the theme"
 

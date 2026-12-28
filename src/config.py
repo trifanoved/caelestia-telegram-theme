@@ -20,6 +20,9 @@ SCHEME_FILE = STATE_DIR / "caelestia/scheme.json"
 DEFAULT_OUTPUT = DATA_DIR / "caelestia-telegram-theme/current.tdesktop-theme"
 LOG_FILE = APP_STATE / "manager.log"
 LOCK_FILE = APP_STATE / "trigger.lock"
+# Held (exclusively) for the whole duration of a theme generation, so that
+# two generations can never write the same archive at the same time.
+GENERATE_LOCK_FILE = APP_STATE / "generate.lock"
 
 
 # Standard install locations for sandboxed Telegram Desktop packages.
