@@ -1062,8 +1062,12 @@ def _archive_wallpaper_status(output_path: Path, background: dict) -> str:
     The configuration only describes the desired behaviour; this helper
     inspects the real archive so a failed generation, a stale archive or
     a corrupted file is reported honestly instead of being masked by a
-    "bundled"/"not bundled" claim derived from config alone.  The archive
-    is only ever read, never modified, and read errors never raise.
+    "bundled"/"not bundled" claim derived from config alone.  When the
+    wallpaper is bundled and enabled, the image is also checked for
+    decodability (a damaged JPEG is reported as such); without Pillow the
+    check is skipped and reported as "not verified" rather than assumed
+    to pass.  The archive is only ever read, never modified, and read
+    errors never raise.
     """
     enabled = bool(background.get("enabled"))
     settings = (
@@ -1076,10 +1080,25 @@ def _archive_wallpaper_status(output_path: Path, background: dict) -> str:
             return f"{settings}; archive not generated yet"
         return "not bundled (Telegram keeps its own)"
 
+    # Whether the bundled wallpaper image actually decodes: True/False when
+    # Pillow is available, None when the check could not run (Pillow
+    # missing), plus a flag for wallpaper members that cannot even be read.
+    image_ok: bool | None = None
+    image_read_failed = False
     try:
         with zipfile.ZipFile(output_path, "r") as archive:
             bad = archive.testzip()
             names = set(archive.namelist()) if bad is None else set()
+            if bad is None and enabled and "background.jpg" in names:
+                # testzip() verified the member's CRC above, so this read
+                # can only fail on I/O errors; a broken read is reported as
+                # a damaged wallpaper, never raised.
+                try:
+                    image_ok = _image_payload_is_valid(
+                        archive.read("background.jpg")
+                    )
+                except (zipfile.BadZipFile, OSError):
+                    image_read_failed = True
     except zipfile.BadZipFile:
         return "archive is corrupted (not a valid ZIP); regenerate the theme"
     except NotImplementedError:
@@ -1103,10 +1122,28 @@ def _archive_wallpaper_status(output_path: Path, background: dict) -> str:
 
     has_background = "background.jpg" in names
     if enabled and has_background:
-        return (
+        bundled = (
             f"bundled (blur={background.get('blur_radius')}, "
-            f"brightness={background.get('brightness')})"
+            f"brightness={background.get('brightness')}"
         )
+        if image_read_failed:
+            return (
+                f"{bundled}) but the wallpaper member is unreadable; "
+                "regenerate the theme"
+            )
+        if image_ok is False:
+            return (
+                f"{bundled}) but the wallpaper image is damaged or not "
+                "recognised; regenerate the theme"
+            )
+        if image_ok is None:
+            # Pillow is unavailable: say so instead of claiming the image
+            # is fine (the archive structure itself was verified above).
+            return (
+                f"{bundled}); image decoding not verified "
+                "(Pillow is not installed)"
+            )
+        return f"{bundled})"
     if enabled:
         return (
             f"{settings} but missing from the archive; the last generation "

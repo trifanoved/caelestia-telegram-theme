@@ -34,9 +34,10 @@ SPEC.loader.exec_module(app)
 def jpeg_bytes() -> bytes:
     """Real, decodable JPEG bytes for archive fixtures.
 
-    The pre-replacement archive validator decodes the bundled wallpaper,
-    so fixtures simulating a successful wallpaper step must contain an
-    actual image rather than placeholder bytes.
+    The pre-replacement archive validator and the ``status`` diagnostics
+    decode the bundled wallpaper, so fixtures simulating a successful
+    wallpaper step must contain an actual image rather than placeholder
+    bytes.
     """
     from PIL import Image
 
@@ -264,13 +265,24 @@ class StatusLinesTests(unittest.TestCase):
             return app.status_lines()
 
     def _write_archive(
-        self, path: Path, *, colors: bool = True, background: bool = False,
+        self,
+        path: Path,
+        *,
+        colors: bool = True,
+        background: bool = False,
+        corrupt_background: bool = False,
     ) -> None:
         with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
             if colors:
                 archive.writestr("colors.tdesktop-theme", "layerColors {}")
             if background:
-                archive.writestr("background.jpg", b"\xff\xd8fake-jpeg-bytes")
+                # status verifies that the bundled wallpaper decodes, so
+                # the healthy fixture must carry a real JPEG.
+                payload = (
+                    b"\xff\xd8fake-jpeg-bytes" if corrupt_background
+                    else jpeg_bytes()
+                )
+                archive.writestr("background.jpg", payload)
 
     def test_status_reports_scheme_and_uptodate_checksum(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -299,14 +311,66 @@ class StatusLinesTests(unittest.TestCase):
             self.assertTrue(any(line.startswith("Output: ") for line in lines))
 
     def test_status_reports_bundled_when_archive_really_has_wallpaper(self) -> None:
+        # A structurally valid archive whose wallpaper is a real,
+        # decodable JPEG: the healthy "bundled" report (no caveats).
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             archive_path = root / "current.tdesktop-theme"
             self._write_archive(archive_path, background=True)
             lines = self._lines(self._config(root))
+            joined = "\n".join(lines)
             self.assertIn(
-                "Wallpaper: bundled (blur=6.7, brightness=0.67)", "\n".join(lines)
+                "Wallpaper: bundled (blur=6.7, brightness=0.67)", joined
             )
+            # The healthy case must not carry any of the caveat wording.
+            self.assertNotIn("damaged", joined)
+            self.assertNotIn("not verified", joined)
+
+    def test_status_reports_damaged_wallpaper_image(self) -> None:
+        # A valid ZIP whose background.jpg is not a decodable image must
+        # not be reported as a healthy bundled wallpaper.
+        payload = jpeg_bytes()
+        for name, bad_bytes in (
+            ("unrecognised", b"\xff\xd8fake-jpeg-bytes"),
+            ("truncated", payload[: len(payload) // 2]),
+        ):
+            with self.subTest(image=name):
+                with tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    archive_path = root / "current.tdesktop-theme"
+                    with zipfile.ZipFile(
+                        archive_path, "w", compression=zipfile.ZIP_DEFLATED
+                    ) as archive:
+                        archive.writestr(
+                            "colors.tdesktop-theme", "layerColors {}"
+                        )
+                        archive.writestr("background.jpg", bad_bytes)
+                    lines = self._lines(self._config(root))
+                    joined = "\n".join(lines)
+                    self.assertIn(
+                        "bundled (blur=6.7, brightness=0.67) but the "
+                        "wallpaper image is damaged or not recognised",
+                        joined,
+                    )
+                    self.assertIn("regenerate the theme", joined)
+
+    def test_status_does_not_claim_valid_image_without_pillow(self) -> None:
+        # Without Pillow the decode check cannot run: status must say so
+        # explicitly instead of claiming the image is fine.  Masking the
+        # PIL module makes the real ``from PIL import Image`` path raise
+        # ImportError, exercising the genuine "check skipped" branch.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            archive_path = root / "current.tdesktop-theme"
+            self._write_archive(archive_path, background=True)
+            with mock.patch.dict(sys.modules, {"PIL": None}):
+                lines = self._lines(self._config(root))
+        joined = "\n".join(lines)
+        self.assertIn(
+            "bundled (blur=6.7, brightness=0.67); image decoding not "
+            "verified (Pillow is not installed)",
+            joined,
+        )
 
     def test_status_reports_missing_wallpaper_in_enabled_archive(self) -> None:
         # Config says the wallpaper should be bundled, but the archive
