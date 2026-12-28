@@ -31,6 +31,20 @@ app = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(app)
 
 
+def jpeg_bytes() -> bytes:
+    """Real, decodable JPEG bytes for archive fixtures.
+
+    The pre-replacement archive validator decodes the bundled wallpaper,
+    so fixtures simulating a successful wallpaper step must contain an
+    actual image rather than placeholder bytes.
+    """
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGB", (4, 4), (10, 20, 30)).save(buf, "JPEG")
+    return buf.getvalue()
+
+
 def complete_scheme() -> dict:
     roles = {
         role
@@ -547,6 +561,10 @@ class ArchiveGenerationTests(unittest.TestCase):
                 mock.patch.object(
                     app, "save_scheme_md5", side_effect=saved_checksums.append
                 ),
+                mock.patch.object(app, "LOCK_FILE", root / "lock"),
+                mock.patch.object(
+                    app, "GENERATE_LOCK_FILE", root / "generate.lock"
+                ),
             ):
                 result = app.generate()
 
@@ -579,6 +597,10 @@ class ArchiveGenerationTests(unittest.TestCase):
                 mock.patch.object(app, "load_config", return_value=config),
                 mock.patch.object(app, "get_wallpaper") as get_wallpaper,
                 mock.patch.object(app, "save_scheme_md5"),
+                mock.patch.object(app, "LOCK_FILE", root / "lock"),
+                mock.patch.object(
+                    app, "GENERATE_LOCK_FILE", root / "generate.lock"
+                ),
             ):
                 result = app.generate(mode="bg-only")
 
@@ -614,6 +636,10 @@ class ArchiveGenerationTests(unittest.TestCase):
                     side_effect=RuntimeError("corrupt wallpaper"),
                 ),
                 mock.patch.object(app, "save_scheme_md5"),
+                mock.patch.object(app, "LOCK_FILE", root / "lock"),
+                mock.patch.object(
+                    app, "GENERATE_LOCK_FILE", root / "generate.lock"
+                ),
             ):
                 result = app.generate()
 
@@ -642,6 +668,10 @@ class ArchiveGenerationTests(unittest.TestCase):
                     side_effect=FileNotFoundError("no wallpaper found"),
                 ),
                 mock.patch.object(app, "save_scheme_md5"),
+                mock.patch.object(app, "LOCK_FILE", root / "lock"),
+                mock.patch.object(
+                    app, "GENERATE_LOCK_FILE", root / "generate.lock"
+                ),
             ):
                 result = app.generate()
 
@@ -669,7 +699,7 @@ class ArchiveGenerationTests(unittest.TestCase):
                 mock.patch.object(app, "get_wallpaper", return_value=root / "wallpaper.png"),
                 mock.patch.object(
                     app, "process_wallpaper",
-                    return_value=("background.jpg", b"new-wallpaper"),
+                    return_value=("background.jpg", jpeg_bytes()),
                 ),
             ):
                 app.rebuild_background()
@@ -679,7 +709,7 @@ class ArchiveGenerationTests(unittest.TestCase):
                     archive.read("colors.tdesktop-theme").decode("utf-8"),
                     original_colors,
                 )
-                self.assertEqual(archive.read("background.jpg"), b"new-wallpaper")
+                self.assertEqual(archive.read("background.jpg"), jpeg_bytes())
                 self.assertIsNone(archive.testzip())
 
     def test_background_rebuild_failure_keeps_existing_archive(self) -> None:
@@ -781,6 +811,42 @@ class ArchiveGenerationTests(unittest.TestCase):
                 [p.name for p in root.iterdir() if p.suffix == ".tmp"], []
             )
 
+    def test_rebuild_invalid_wallpaper_keeps_previous_archive(self) -> None:
+        # A rebuild whose wallpaper payload is not a decodable image must
+        # be rejected before replacement: the last working archive stays
+        # byte-identical (an invalid candidate never overwrites it).
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output_path = root / "current.tdesktop-theme"
+            original_colors = "windowBg: #123456;\n"
+            with zipfile.ZipFile(output_path, "w") as archive:
+                archive.writestr("colors.tdesktop-theme", original_colors)
+                archive.writestr("background.jpg", jpeg_bytes())
+            before = output_path.read_bytes()
+
+            config = {
+                "output_file": str(output_path),
+                "background": {"enabled": True},
+            }
+            with (
+                mock.patch.object(app, "load_config", return_value=config),
+                mock.patch.object(
+                    app, "get_wallpaper", return_value=root / "wallpaper.png"
+                ),
+                mock.patch.object(
+                    app,
+                    "process_wallpaper",
+                    return_value=("background.jpg", b"definitely-not-jpeg"),
+                ),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "not a valid image"):
+                    app.rebuild_background()
+
+            self.assertEqual(output_path.read_bytes(), before)
+            self.assertEqual(
+                [p.name for p in root.iterdir() if p.suffix == ".tmp"], []
+            )
+
 
 class ArchiveValidationTests(unittest.TestCase):
     """Unit tests for the shared pre-replacement archive validation."""
@@ -807,7 +873,7 @@ class ArchiveValidationTests(unittest.TestCase):
                 path,
                 {
                     "colors.tdesktop-theme": b"windowBg: #123456;\n",
-                    "background.jpg": b"jpeg-bytes",
+                    "background.jpg": jpeg_bytes(),
                 },
             )
             app._validate_theme_archive(path, "background.jpg")
@@ -850,6 +916,131 @@ class ArchiveValidationTests(unittest.TestCase):
             self.assertGreater(path.stat().st_size, app.MAX_ARCHIVE_SIZE)
             with self.assertRaisesRegex(RuntimeError, "too large"):
                 app._validate_theme_archive(path, None)
+
+    @staticmethod
+    def _stored_archive(path: Path) -> None:
+        """A small STORED archive (no compression) for byte-level surgery."""
+        with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_STORED) as z:
+            z.writestr("colors.tdesktop-theme", b"windowBg: #123456;\n")
+            z.writestr("background.jpg", jpeg_bytes())
+
+    def test_corrupt_member_crc_is_rejected(self) -> None:
+        # A bit flip inside a STORED member corrupts its CRC: the archive
+        # must never replace a working one, even though the ZIP structure
+        # itself is still intact.
+        import struct
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "theme.tdesktop-theme"
+            self._stored_archive(path)
+            data = bytearray(path.read_bytes())
+            with zipfile.ZipFile(io.BytesIO(bytes(data))) as z:
+                info = z.getinfo("background.jpg")
+            base = info.header_offset
+            name_len, extra_len = struct.unpack("<HH", data[base + 26:base + 30])
+            data_start = base + 30 + name_len + extra_len
+            data[data_start + 3] ^= 0xFF
+            path.write_bytes(bytes(data))
+
+            with self.assertRaisesRegex(RuntimeError, "failed validation"):
+                app._validate_theme_archive(path, "background.jpg")
+
+    def test_unsupported_compression_method_is_rejected(self) -> None:
+        # zipfile raises NotImplementedError (not BadZipFile) when a member
+        # uses a compression method it cannot decode; the validator must
+        # turn that into a clean rejection instead of leaking a traceback.
+        import struct
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "theme.tdesktop-theme"
+            self._stored_archive(path)
+            data = bytearray(path.read_bytes())
+            with zipfile.ZipFile(io.BytesIO(bytes(data))) as z:
+                offsets = [info.header_offset for info in z.infolist()]
+            for base in offsets:
+                data[base + 8:base + 10] = struct.pack("<H", 99)
+            i = 0
+            while True:
+                i = data.find(b"PK\x01\x02", i)
+                if i < 0:
+                    break
+                data[i + 10:i + 12] = struct.pack("<H", 99)
+                i += 4
+            path.write_bytes(bytes(data))
+
+            with self.assertRaisesRegex(
+                RuntimeError, "unsupported compression method"
+            ):
+                app._validate_theme_archive(path, "background.jpg")
+
+    def test_invalid_wallpaper_image_is_rejected(self) -> None:
+        # A well-formed ZIP whose background.jpg is not a decodable image
+        # must be rejected: Telegram would ship a broken wallpaper.
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "theme.tdesktop-theme"
+            self._make_archive(
+                path,
+                {
+                    "colors.tdesktop-theme": b"windowBg: #123456;\n",
+                    "background.jpg": b"not-an-image-at-all",
+                },
+            )
+            with self.assertRaisesRegex(RuntimeError, "not a valid image"):
+                app._validate_theme_archive(path, "background.jpg")
+
+    def test_truncated_wallpaper_image_is_rejected(self) -> None:
+        # A real JPEG cut in half still has a valid header but fails a
+        # full decode; the validator must catch it.
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "theme.tdesktop-theme"
+            payload = jpeg_bytes()
+            self._make_archive(
+                path,
+                {
+                    "colors.tdesktop-theme": b"windowBg: #123456;\n",
+                    "background.jpg": payload[: len(payload) // 2],
+                },
+            )
+            with self.assertRaisesRegex(RuntimeError, "not a valid image"):
+                app._validate_theme_archive(path, "background.jpg")
+
+    def test_colors_only_archive_passes_when_background_disabled(self) -> None:
+        # The canonical background-disabled output: colors only, no
+        # wallpaper member — this exact shape must validate cleanly.
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "theme.tdesktop-theme"
+            self._make_archive(
+                path, {"colors.tdesktop-theme": b"windowBg: #123456;\n"}
+            )
+            app._validate_theme_archive(path, None)
+
+    def test_status_reports_unsupported_method_without_raising(self) -> None:
+        # `status` is read-only diagnostics: an archive with an
+        # unsupported compression method must produce a clear message,
+        # never a traceback.
+        import struct
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "theme.tdesktop-theme"
+            self._stored_archive(path)
+            data = bytearray(path.read_bytes())
+            with zipfile.ZipFile(io.BytesIO(bytes(data))) as z:
+                offsets = [info.header_offset for info in z.infolist()]
+            for base in offsets:
+                data[base + 8:base + 10] = struct.pack("<H", 99)
+            i = 0
+            while True:
+                i = data.find(b"PK\x01\x02", i)
+                if i < 0:
+                    break
+                data[i + 10:i + 12] = struct.pack("<H", 99)
+                i += 4
+            path.write_bytes(bytes(data))
+
+            line = app._archive_wallpaper_status(
+                path, {"enabled": True, "blur_radius": 6.7, "brightness": 0.7}
+            )
+        self.assertIn("unsupported compression method", line)
 
 
 class WallpaperCompressionTests(unittest.TestCase):
@@ -1066,6 +1257,10 @@ class WallpaperIntegrationTests(unittest.TestCase):
                     app, "get_wallpaper", return_value=wallpaper_path
                 ),
                 mock.patch.object(app, "save_scheme_md5"),
+                mock.patch.object(app, "LOCK_FILE", root / "lock"),
+                mock.patch.object(
+                    app, "GENERATE_LOCK_FILE", root / "generate.lock"
+                ),
             ):
                 result = app.generate()
 
@@ -1139,6 +1334,9 @@ class TriggerDebounceTests(unittest.TestCase):
             run = self._ok_run()
         with (
             mock.patch.object(app, "LOCK_FILE", Path(directory) / "lock"),
+            mock.patch.object(
+                app, "GENERATE_LOCK_FILE", Path(directory) / "generate.lock"
+            ),
             mock.patch.object(app, "APP_STATE", Path(directory) / "state"),
             mock.patch.object(app.subprocess, "run", run),
             mock.patch.object(app, "scheme_md5", return_value="abc123"),
@@ -1182,6 +1380,9 @@ class TriggerDebounceTests(unittest.TestCase):
             run = self._ok_run()
             with (
                 mock.patch.object(app, "LOCK_FILE", root / "lock"),
+                mock.patch.object(
+                    app, "GENERATE_LOCK_FILE", root / "generate.lock"
+                ),
                 mock.patch.object(app, "APP_STATE", root / "state"),
                 mock.patch.object(app.subprocess, "run", run),
                 mock.patch.object(app, "scheme_md5", return_value="abc123"),
@@ -1258,6 +1459,9 @@ class TriggerDebounceTests(unittest.TestCase):
             run = self._ok_run()
             with (
                 mock.patch.object(app, "LOCK_FILE", root / "lock"),
+                mock.patch.object(
+                    app, "GENERATE_LOCK_FILE", root / "generate.lock"
+                ),
                 mock.patch.object(app, "APP_STATE", root / "state"),
                 mock.patch.object(app.subprocess, "run", run),
                 mock.patch.object(app, "scheme_md5", return_value="abc123"),
@@ -1295,9 +1499,13 @@ class TriggerDebounceTests(unittest.TestCase):
             "the debounce window itself must be passed via --on-active",
         )
 
-    def test_initial_scheduling_failure_clears_worker_marker(self) -> None:
-        # A failed systemd-run must not leave a "worker exists" marker:
-        # the next event has to retry immediately.
+    def test_initial_scheduling_failure_rearms_bounded_then_gives_up(
+        self,
+    ) -> None:
+        # A failed systemd-run must not orphan the pending deadline: the
+        # trigger re-arms a replacement worker, bounded by the retry
+        # budget; once exhausted the state is cleared with a clear
+        # diagnostic so the next event starts fresh.
         def fake_run(command, **kwargs):
             if command and command[0] == "systemd-run":
                 return mock.Mock(returncode=1, stderr="Failed to add unit")
@@ -1308,27 +1516,41 @@ class TriggerDebounceTests(unittest.TestCase):
             root = Path(directory)
             commands = self._run_trigger(root, run=run)
             state = self._state(root)
-            # The following event retries: a fresh worker is planned.
+            # After the give-up the next event plans a fresh worker again.
             commands2 = self._run_trigger(root)
             state2 = self._state(root)
-        self.assertEqual(len(self._timers(commands)), 1)
-        # The event itself is kept ...
-        self.assertGreater(state["deadline"], time.time())
-        # ... but the worker marker is dropped so the retry is not blocked.
-        self.assertIsNone(state["worker"])
-        self.assertEqual(len(self._timers(commands2)), 1)
-        self.assertIsNotNone(state2["worker"])
-        self.assertEqual(state2["worker"], state2["deadline"])
-
-    def test_reschedule_failure_clears_worker_marker(self) -> None:
-        # The worker re-arming itself after an extended deadline must check
-        # the scheduling result too, not ignore it.
-        deadline = time.time() + 2.0
-        run = mock.MagicMock(
-            side_effect=lambda command, **kwargs: mock.Mock(
-                returncode=1, stderr="Failed to add unit"
-            )
+        # Initial attempt + one bounded retry + the final give-up attempt:
+        # exactly DEBOUNCE_GENERATION_MAX_RETRIES + 1, never unbounded.
+        self.assertEqual(
+            len(self._timers(commands)),
+            app.DEBOUNCE_GENERATION_MAX_RETRIES + 1,
         )
+        # Exhausted budget leaves a clean state (no orphaned deadline).
+        self.assertIsNone(state["deadline"])
+        self.assertIsNone(state["worker"])
+        self.assertEqual(state["retries"], 0)
+        # ... and a later event is not blocked by the failure.
+        self.assertEqual(len(self._timers(commands2)), 1)
+        self.assertEqual(state2["worker"], state2["deadline"])
+        self.assertGreater(state2["deadline"], time.time())
+
+    def test_reschedule_failure_rearms_and_keeps_deadline(self) -> None:
+        # The worker re-arming itself after an extended deadline must
+        # handle a failed scheduling attempt: a transient failure gets a
+        # bounded replacement worker, and the extended deadline survives
+        # for it (it is not orphaned and not lost).
+        deadline = time.time() + 2.0
+        attempts = {"count": 0}
+
+        def fake_run(command, **kwargs):
+            if command and command[0] == "systemd-run":
+                attempts["count"] += 1
+                if attempts["count"] == 1:
+                    # Only the first scheduling attempt fails.
+                    return mock.Mock(returncode=1, stderr="Failed to add unit")
+            return mock.Mock(returncode=0, stderr="")
+
+        run = mock.MagicMock(side_effect=fake_run)
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             self._write_state(root, {"deadline": deadline, "worker": deadline})
@@ -1336,12 +1558,52 @@ class TriggerDebounceTests(unittest.TestCase):
                 root, debounce_worker=True, run=run
             )
             state = self._state(root)
-        self.assertEqual(len(self._timers(commands)), 1)
+        # Failed attempt + one successful replacement: no timer storm.
+        self.assertEqual(len(self._timers(commands)), 2)
         self.assertEqual(self._service_starts(commands), [])
-        # The extended deadline survives for a later retry ...
+        # The extended deadline survives for the replacement worker ...
         self.assertEqual(state["deadline"], deadline)
-        # ... but the stale worker marker is dropped.
-        self.assertIsNone(state["worker"])
+        # ... and a fresh worker marker points at the retry window.
+        self.assertGreater(state["worker"], time.time())
+        self.assertEqual(state["retries"], 1)
+
+    def test_rearm_after_failure_does_not_clobber_a_newer_event(self) -> None:
+        # While a failed scheduling attempt is being handled, a newer
+        # event may replace the debounce state (new deadline + own
+        # worker). The re-arm is ownership-checked: it must leave the
+        # newer state untouched instead of overwriting it.
+        newer = time.time() + 5.0
+        lock_path = None
+
+        def fake_run(command, **kwargs):
+            if command and command[0] == "systemd-run":
+                # Simulate a concurrent event landing right now: it wrote
+                # its own deadline and planned its own worker.
+                lock_path.write_text(
+                    json.dumps({"deadline": newer, "worker": newer, "rev": 7}),
+                    encoding="utf-8",
+                )
+                return mock.Mock(returncode=1, stderr="Failed to add unit")
+            return mock.Mock(returncode=0, stderr="")
+
+        run = mock.MagicMock(side_effect=fake_run)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            lock_path = root / "lock"
+            deadline = time.time() + 2.0
+            self._write_state(
+                root, {"deadline": deadline, "worker": deadline}
+            )
+            commands = self._run_trigger(
+                root, debounce_worker=True, run=run
+            )
+            state = self._state(root)
+        # Only the worker's own (failed) scheduling attempt happened: the
+        # re-arm noticed the newer owner and scheduled nothing.
+        self.assertEqual(len(self._timers(commands)), 1)
+        self.assertEqual(state["deadline"], newer)
+        self.assertEqual(state["worker"], newer)
+        self.assertEqual(state["rev"], 7)
 
     def test_generation_start_failure_schedules_bounded_retry(self) -> None:
         # A failed systemctl start must not lose the event: the worker
@@ -1449,6 +1711,48 @@ class TriggerDebounceTests(unittest.TestCase):
         self.assertEqual(state["worker"], newer)
         self.assertIsNone(state.get("retries"))
 
+    def test_event_during_failed_scheduling_extends_rearmed_deadline(self) -> None:
+        # Race: event A's scheduling attempt fails; while the re-arm is in
+        # flight, event B lands and extends the deadline, relying on A's
+        # worker marker (B correctly schedules no worker of its own). The
+        # re-arm must keep B's deadline alive — the old "drop the marker"
+        # behaviour would orphan it until the grace period expires.
+        state_path = None
+
+        def fake_run(command, **kwargs):
+            if command and command[0] == "systemd-run":
+                if not getattr(fake_run, "wrote_new_event", False):
+                    # First attempt: simulate event B landing mid-flight,
+                    # then fail this scheduling attempt.
+                    fake_run.wrote_new_event = True
+                    state = json.loads(state_path.read_text(encoding="utf-8"))
+                    state_path.write_text(
+                        json.dumps(
+                            {
+                                "deadline": state["deadline"] + 5.0,
+                                "worker": state["worker"],
+                                "rev": state["rev"] + 1,
+                            }
+                        ),
+                        encoding="utf-8",
+                    )
+                    return mock.Mock(returncode=1, stderr="Failed to add unit")
+            return mock.Mock(returncode=0, stderr="")
+
+        run = mock.MagicMock(side_effect=fake_run)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            state_path = root / "lock"
+            commands = self._run_trigger(root, run=run)
+            state = self._state(root)
+        # Failed attempt for A + one replacement worker for B's deadline.
+        self.assertEqual(len(self._timers(commands)), 2)
+        # B's extended deadline survived and the replacement worker covers it.
+        self.assertGreater(state["deadline"], time.time())
+        self.assertIsInstance(state["worker"], float)
+        self.assertGreater(state["worker"], time.time())
+        self.assertEqual(state["rev"], 2)
+
     def test_successful_start_resets_retry_budget(self) -> None:
         # After a clean start the retry counter is cleared so a future
         # failure gets the full allowance again.
@@ -1465,6 +1769,243 @@ class TriggerDebounceTests(unittest.TestCase):
         self.assertIsNone(state["deadline"])
         self.assertIsNone(state["worker"])
         self.assertIsNone(state["retries"])
+
+
+class GenerationRaceTests(unittest.TestCase):
+    """Events arriving *during* a generation must not be lost.
+
+    The generation holds the generation lock for its whole run and
+    snapshots the ``rev`` revision counter before building; anything that
+    bumps ``rev`` while the build runs queues exactly one catch-up
+    generation when the build finishes — success or failure.  All tests
+    here are deterministic: the build itself is mocked, events are
+    injected at chosen points, and ``systemd-run``/``systemctl`` never
+    actually execute.
+    """
+
+    def _state(self, directory: Path) -> dict:
+        text = (Path(directory) / "lock").read_text(encoding="utf-8").strip()
+        return json.loads(text) if text else {}
+
+    @staticmethod
+    def _timers(commands: list) -> list:
+        return [cmd for cmd in commands if cmd and cmd[0] == "systemd-run"]
+
+    def _run_generate(
+        self,
+        directory: Path,
+        *,
+        generate_once,
+        run=None,
+    ):
+        """Call app.generate() with every side effect isolated in ``directory``."""
+        root = Path(directory)
+        if run is None:
+            run = mock.MagicMock()
+            run.return_value = mock.Mock(returncode=0, stderr="")
+        with (
+            mock.patch.object(app, "LOCK_FILE", root / "lock"),
+            mock.patch.object(
+                app, "GENERATE_LOCK_FILE", root / "generate.lock"
+            ),
+            mock.patch.object(app, "APP_STATE", root / "state"),
+            mock.patch.object(app, "_generate_once", side_effect=generate_once),
+            mock.patch.object(app.subprocess, "run", run),
+            mock.patch.object(app, "scheme_md5", return_value="abc123"),
+            mock.patch.object(app, "stored_scheme_md5", return_value="abc123"),
+        ):
+            result = app.generate()
+        commands = [call.args[0] for call in run.call_args_list]
+        return result, commands
+
+    def test_event_during_generation_queues_one_catch_up(self) -> None:
+        # The core guarantee: an event that lands while a generation runs
+        # is not swallowed by the in-flight transaction. The running
+        # generation notices the bumped revision and queues a catch-up.
+        def generate_once(mode):
+            # An external Caelestia event lands mid-build.
+            app._trigger_debounce_event()
+            return Path("/tmp/unused")
+
+        with tempfile.TemporaryDirectory() as directory:
+            result, commands = self._run_generate(
+                directory, generate_once=generate_once
+            )
+            state = self._state(Path(directory))
+
+        # Exactly one worker is scheduled for the catch-up (the mid-build
+        # event's own scheduling and the catch-up collapse into one).
+        self.assertEqual(len(self._timers(commands)), 1)
+        # The event bumped rev once, the catch-up bumped it again.
+        self.assertEqual(state["rev"], 2)
+        self.assertGreater(state["deadline"], time.time())
+
+    def test_burst_during_generation_collapses_into_one_worker(self) -> None:
+        # Five events during one build must not spawn five workers: the
+        # debounce protocol collapses them, and the last state survives.
+        def generate_once(mode):
+            for _ in range(5):
+                app._trigger_debounce_event()
+            return Path("/tmp/unused")
+
+        with tempfile.TemporaryDirectory() as directory:
+            _, commands = self._run_generate(
+                directory, generate_once=generate_once
+            )
+            state = self._state(Path(directory))
+
+        self.assertEqual(len(self._timers(commands)), 1)
+        # 5 event bumps + 1 catch-up bump.
+        self.assertEqual(state["rev"], 6)
+        self.assertGreater(state["deadline"], time.time())
+
+    def test_quiet_generation_schedules_nothing(self) -> None:
+        # No events during the build: no catch-up, no extra timers, and a
+        # clean generation refreshes the retry budget.
+        def generate_once(mode):
+            return Path("/tmp/unused")
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "lock").write_text(
+                json.dumps({"deadline": None, "worker": None, "retries": 1}),
+                encoding="utf-8",
+            )
+            _, commands = self._run_generate(
+                directory, generate_once=generate_once
+            )
+            state = self._state(root)
+
+        self.assertEqual(self._timers(commands), [])
+        self.assertIsNone(state["retries"])
+
+    def test_failed_generation_with_new_event_retries_bounded(self) -> None:
+        # A failed build with newer events pending queues one bounded
+        # retry instead of dropping the state; once the budget is
+        # exhausted the pending deadline is cleared with a clear log.
+        def generate_once(mode):
+            app._trigger_debounce_event()
+            raise RuntimeError("archive write failed")
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            run = mock.MagicMock()
+            run.return_value = mock.Mock(returncode=0, stderr="")
+            timer_total = 0
+
+            # Failure #1: retry budget goes 0 -> 1, a catch-up is queued.
+            run.reset_mock()
+            with self.assertRaises(RuntimeError):
+                self._run_generate(
+                    directory, generate_once=generate_once, run=run
+                )
+            timer_total += len(self._timers([c.args[0] for c in run.call_args_list]))
+            state = self._state(root)
+            self.assertEqual(state["retries"], 1)
+
+            # Failure #2: budget goes 1 -> 2, another catch-up is queued.
+            run.reset_mock()
+            with self.assertRaises(RuntimeError):
+                self._run_generate(
+                    directory, generate_once=generate_once, run=run
+                )
+            timer_total += len(self._timers([c.args[0] for c in run.call_args_list]))
+            state = self._state(root)
+            self.assertEqual(state["retries"], 2)
+
+            # Failure #3: the budget is exhausted — give up, clear the
+            # pending deadline so nothing is orphaned, schedule nothing.
+            run.reset_mock()
+            with self.assertRaises(RuntimeError):
+                self._run_generate(
+                    directory, generate_once=generate_once, run=run
+                )
+            timer_total += len(self._timers([c.args[0] for c in run.call_args_list]))
+            state = self._state(root)
+            self.assertIsNone(state["deadline"])
+            self.assertIsNone(state["worker"])
+            self.assertEqual(state["retries"], 0)
+
+        # Only failure #1 scheduled a catch-up worker: by the time
+        # failures #2 and #3 happened, the first catch-up's worker marker
+        # was still pending (within the grace window), so the debounce
+        # protocol correctly collapsed the retries into that one worker.
+        # The give-up run scheduled none.
+        self.assertEqual(timer_total, 1)
+
+    def test_concurrent_generations_never_write_in_parallel(self) -> None:
+        # The generation lock serialises two concurrent generate() calls:
+        # the second waits for the first to finish (and release), so the
+        # archive is never written by two processes at once.
+        timeline = []
+        entered = threading.Event()
+        release = threading.Event()
+
+        def generate_once(mode):
+            name = threading.current_thread().name
+            timeline.append(("start", name))
+            if name == "Generator-A":
+                entered.set()
+                self.assertTrue(release.wait(timeout=10))
+            else:
+                time.sleep(0.05)
+            timeline.append(("end", name))
+            return Path("/tmp/unused")
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            run = mock.MagicMock()
+            run.return_value = mock.Mock(returncode=0, stderr="")
+
+            def run_generate():
+                app.generate()
+
+            # Patch once for both threads: concurrent patch/unpatch of the
+            # same attribute from two threads would race against each other.
+            with (
+                mock.patch.object(app, "LOCK_FILE", root / "lock"),
+                mock.patch.object(
+                    app, "GENERATE_LOCK_FILE", root / "generate.lock"
+                ),
+                mock.patch.object(app, "APP_STATE", root / "state"),
+                mock.patch.object(
+                    app, "_generate_once", side_effect=generate_once
+                ),
+                mock.patch.object(app.subprocess, "run", run),
+                mock.patch.object(app, "scheme_md5", return_value="abc123"),
+                mock.patch.object(
+                    app, "stored_scheme_md5", return_value="abc123"
+                ),
+            ):
+                thread_a = threading.Thread(
+                    target=run_generate, name="Generator-A"
+                )
+                thread_a.start()
+                # Wait until A is inside the build, then start B: B must
+                # block on the generation lock until A has fully finished.
+                self.assertTrue(entered.wait(timeout=10))
+                thread_b = threading.Thread(
+                    target=run_generate, name="Generator-B"
+                )
+                thread_b.start()
+                time.sleep(0.1)
+                release.set()
+                thread_a.join(timeout=15)
+                thread_b.join(timeout=15)
+
+            self.assertFalse(thread_a.is_alive())
+            self.assertFalse(thread_b.is_alive())
+
+        # Strict serialisation: A completes entirely before B even starts.
+        self.assertEqual(
+            timeline,
+            [
+                ("start", "Generator-A"),
+                ("end", "Generator-A"),
+                ("start", "Generator-B"),
+                ("end", "Generator-B"),
+            ],
+        )
 
 
 class TelegramBinaryDiscoveryTests(unittest.TestCase):
