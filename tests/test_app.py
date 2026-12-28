@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import importlib.util
 import io
@@ -1855,6 +1856,32 @@ class GenerationRaceTests(unittest.TestCase):
     def _timers(commands: list) -> list:
         return [cmd for cmd in commands if cmd and cmd[0] == "systemd-run"]
 
+    @staticmethod
+    def _commands(run) -> list:
+        return [call.args[0] for call in run.call_args_list]
+
+    @classmethod
+    def _starts(cls, run) -> list:
+        return [
+            cmd
+            for cmd in cls._commands(run)
+            if cmd[:3] == ["systemctl", "--user", "start"]
+        ]
+
+    def _expire_deadline(self, root: Path) -> None:
+        """Simulate the debounce window elapsing, without sleeping."""
+        with (root / "lock").open("a+", encoding="utf-8") as lock:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            # "a+" starts the pointer at EOF: rewind before reading.
+            lock.seek(0)
+            state = json.loads(lock.read().strip() or "{}")
+            self.assertIsInstance(state.get("deadline"), float)
+            state["deadline"] = time.time() - 1.0
+            lock.seek(0)
+            lock.truncate()
+            lock.write(json.dumps(state))
+            lock.flush()
+
     def _run_generate(
         self,
         directory: Path,
@@ -2070,6 +2097,121 @@ class GenerationRaceTests(unittest.TestCase):
                 ("end", "Generator-B"),
             ],
         )
+
+    def test_missed_worker_start_is_caught_up_end_to_end(self) -> None:
+        # The complete event-during-generation sequence, deterministically:
+        #   1. generation A runs in its own thread and blocks inside the
+        #      build while holding the generation lock;
+        #   2. a real Caelestia event (B) lands while A is running;
+        #   3. B's worker fires while A still holds the lock: it consumes
+        #      the deadline but skips the start — no parallel generation;
+        #   4. A finishes; the catch-up detects B's revision bump and plans
+        #      exactly one new worker for the missed event;
+        #   5. that worker fires with the lock free and starts the theme
+        #      service exactly once;
+        #   6. a final quiet generation schedules and starts nothing extra.
+        entered = threading.Event()
+        release = threading.Event()
+        a_done = {"value": False}
+
+        def generate_once(mode):
+            if not a_done["value"]:
+                a_done["value"] = True
+                entered.set()
+                self.assertTrue(release.wait(timeout=10))
+            return Path("/tmp/unused")
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            run = mock.MagicMock()
+            run.return_value = mock.Mock(returncode=0, stderr="")
+
+            with (
+                mock.patch.object(app, "LOCK_FILE", root / "lock"),
+                mock.patch.object(
+                    app, "GENERATE_LOCK_FILE", root / "generate.lock"
+                ),
+                mock.patch.object(app, "APP_STATE", root / "state"),
+                mock.patch.object(
+                    app, "_generate_once", side_effect=generate_once
+                ),
+                mock.patch.object(app.subprocess, "run", run),
+                mock.patch.object(app, "scheme_md5", return_value="abc123"),
+                mock.patch.object(
+                    app, "stored_scheme_md5", return_value="abc123"
+                ),
+            ):
+                # 1. Generation A runs in its own thread and blocks inside
+                # the build while holding the generation lock.
+                thread_a = threading.Thread(
+                    target=app.generate, name="Generator-A"
+                )
+                thread_a.start()
+                self.assertTrue(entered.wait(timeout=10))
+
+                # 2. A real event B lands while A is still running: the
+                # genuine debounce protocol records it and schedules one
+                # worker (the scheduling is the mocked subprocess.run).
+                app._trigger_debounce_event()
+                state = self._state(root)
+                self.assertEqual(state["rev"], 1)
+                self.assertGreater(state["deadline"], time.time())
+                self.assertEqual(len(self._timers(self._commands(run))), 1)
+
+                # 3. B's worker fires while A holds the generation lock.
+                # The window elapsed deterministically (deadline pushed
+                # into the past, no sleep): the worker consumes the
+                # deadline but must skip the start — A is still building,
+                # so no parallel generation may be started.
+                self._expire_deadline(root)
+                app._run_debounce_worker()
+                self.assertEqual(self._starts(run), [])
+                self.assertEqual(len(self._timers(self._commands(run))), 1)
+                state = self._state(root)
+                self.assertIsNone(state["deadline"])
+                self.assertIsNone(state["worker"])
+                self.assertEqual(state["rev"], 1)
+
+                # 4. A finishes: the catch-up sees the rev bump 0 -> 1 and
+                # plans exactly one new worker for the missed event.
+                release.set()
+                thread_a.join(timeout=15)
+                self.assertFalse(thread_a.is_alive())
+                state = self._state(root)
+                self.assertEqual(state["rev"], 2)
+                self.assertGreater(state["deadline"], time.time())
+                self.assertEqual(len(self._timers(self._commands(run))), 2)
+
+                # 5. The new worker fires with the lock free: the theme
+                # service is started exactly once.
+                self._expire_deadline(root)
+                app._run_debounce_worker()
+                starts = self._starts(run)
+                self.assertEqual(len(starts), 1)
+                self.assertEqual(
+                    starts[0],
+                    [
+                        "systemctl", "--user", "start", "--no-block",
+                        "caelestia-telegram-theme.service",
+                    ],
+                )
+                state = self._state(root)
+                self.assertIsNone(state["deadline"])
+                self.assertIsNone(state["worker"])
+
+                # 6. A final quiet generation (no events anywhere) must not
+                # schedule another worker or start the service again.
+                app.generate()
+
+            # Cumulative totals: exactly two workers were ever scheduled
+            # (event B's own worker and the catch-up's), and exactly one
+            # generation was ever started — the catch-up's.
+            self.assertEqual(len(self._timers(self._commands(run))), 2)
+            self.assertEqual(len(self._starts(run)), 1)
+            state = self._state(root)
+            self.assertEqual(state["rev"], 2)
+            self.assertIsNone(state["deadline"])
+            self.assertIsNone(state["worker"])
 
 
 class TelegramBinaryDiscoveryTests(unittest.TestCase):
