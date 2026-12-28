@@ -47,6 +47,26 @@ def jpeg_bytes() -> bytes:
     return buf.getvalue()
 
 
+def corrupt_deflate_stream(path: Path) -> None:
+    """Damage the DEFLATE stream of the first member of the ZIP at ``path``.
+
+    The ZIP structure (local header, sizes, central directory) stays
+    intact, but the first byte of the compressed stream becomes 0xFF
+    (BFINAL=1, BTYPE=0b11 — a reserved block type), so decompression
+    fails deterministically with ``zlib.error: invalid block type`` —
+    a different failure path than a CRC mismatch, which ``testzip()``
+    reports as a bad member name.
+    """
+    import struct
+
+    data = bytearray(Path(path).read_bytes())
+    sig = data.find(b"PK\x03\x04")
+    assert sig >= 0, "no local file header found"
+    name_len, extra_len = struct.unpack("<HH", data[sig + 26 : sig + 30])
+    data[sig + 30 + name_len + extra_len] = 0xFF
+    Path(path).write_bytes(bytes(data))
+
+
 def complete_scheme() -> dict:
     roles = {
         role
@@ -432,6 +452,21 @@ class StatusLinesTests(unittest.TestCase):
             archive_path.write_bytes(b"PK\x03\x04garbage-not-a-real-zip")
             lines = self._lines(self._config(root))
             self.assertIn("corrupted", "\n".join(lines))
+
+    def test_status_reports_deflate_corruption_without_traceback(self) -> None:
+        # A structurally valid ZIP whose DEFLATE stream is damaged:
+        # testzip() raises zlib.error while decompressing (neither a
+        # BadZipFile nor an OSError), so status must report the damage
+        # as a plain diagnostic line and never raise.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            archive_path = root / "current.tdesktop-theme"
+            self._write_archive(archive_path, background=True)
+            corrupt_deflate_stream(archive_path)
+            lines = self._lines(self._config(root))
+        joined = "\n".join(lines)
+        self.assertIn("corrupted (damaged compressed data)", joined)
+        self.assertIn("regenerate the theme", joined)
 
     def test_status_reports_archive_missing_colors_file(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -1039,6 +1074,26 @@ class ArchiveValidationTests(unittest.TestCase):
             path.write_bytes(bytes(data))
 
             with self.assertRaisesRegex(RuntimeError, "failed validation"):
+                app._validate_theme_archive(path, "background.jpg")
+
+    def test_deflate_corruption_is_rejected_as_runtime_error(self) -> None:
+        # A damaged DEFLATE stream makes testzip() raise zlib.error (not
+        # BadZipFile) while decompressing; the validator must turn it into
+        # the same controlled RuntimeError as its other rejections, so the
+        # previous working archive is kept and no traceback leaks.
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "theme.tdesktop-theme"
+            self._make_archive(
+                path,
+                {
+                    "colors.tdesktop-theme": b"windowBg: #123456;\n" * 100,
+                    "background.jpg": jpeg_bytes(),
+                },
+            )
+            corrupt_deflate_stream(path)
+            with self.assertRaisesRegex(
+                RuntimeError, "damaged compressed data"
+            ):
                 app._validate_theme_archive(path, "background.jpg")
 
     def test_unsupported_compression_method_is_rejected(self) -> None:

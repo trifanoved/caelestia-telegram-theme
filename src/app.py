@@ -18,6 +18,7 @@ import sys
 import tempfile
 import time
 import zipfile
+import zlib
 from pathlib import Path
 
 from color_map import make_colors
@@ -89,6 +90,13 @@ def _validate_theme_archive(
             # cannot decode; such an archive must never replace a working one.
             raise RuntimeError(
                 "Generated archive uses an unsupported compression method"
+            ) from exc
+        except zlib.error as exc:
+            # A damaged DEFLATE stream fails during decompression with
+            # zlib.error (not BadZipFile); same controlled rejection so a
+            # broken candidate can never replace the working archive.
+            raise RuntimeError(
+                "Generated archive has damaged compressed data"
             ) from exc
         if bad:
             raise RuntimeError(f"Generated archive failed validation: {bad}")
@@ -1101,6 +1109,15 @@ def _archive_wallpaper_status(output_path: Path, background: dict) -> str:
                     image_read_failed = True
     except zipfile.BadZipFile:
         return "archive is corrupted (not a valid ZIP); regenerate the theme"
+    except zlib.error:
+        # The ZIP structure is intact but a DEFLATE stream is damaged:
+        # decompression fails with zlib.error (neither BadZipFile nor
+        # OSError), so report it as corrupted data instead of leaking a
+        # traceback.
+        return (
+            "archive is corrupted (damaged compressed data); "
+            "regenerate the theme"
+        )
     except NotImplementedError:
         return (
             "archive uses an unsupported compression method; "
